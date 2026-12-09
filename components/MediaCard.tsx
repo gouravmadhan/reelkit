@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import R2UploadActions from "@/components/R2UploadActions";
 import {
   buildDownloadEndpoint,
   fetchFile,
@@ -8,6 +9,7 @@ import {
   saveBlob,
   type MediaItem,
 } from "@/lib/media";
+import type { StoredMediaRecord } from "@/lib/media-types";
 
 type Busy = "media" | "thumbnail" | null;
 
@@ -16,11 +18,17 @@ export default function MediaCard({
   index,
   total,
   stem,
+  postCode,
+  uploadedMap,
+  onUploaded,
 }: {
   item: MediaItem;
   index: number;
   total: number;
   stem: string;
+  postCode?: string;
+  uploadedMap: Record<string, StoredMediaRecord>;
+  onUploaded: (lookupKey: string, record: StoredMediaRecord) => void;
 }) {
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState("");
@@ -110,6 +118,35 @@ export default function MediaCard({
             </button>
           )}
         </div>
+
+        <R2UploadActions
+          primary={{
+            mediaUrl,
+            mediaType: isVideo ? "video" : "image",
+            filename: `${stem}-${index + 1}.${isVideo ? "mp4" : "jpg"}`,
+            sourceUrl: item.source_url,
+            index,
+            postCode,
+            caption: item.caption,
+            width: item.width,
+            height: item.height,
+          }}
+          thumbnail={
+            hasThumb && item.thumbnail
+              ? {
+                  mediaUrl: item.thumbnail,
+                  mediaType: "thumbnail",
+                  filename: `${stem}-${index + 1}-thumbnail.jpg`,
+                  sourceUrl: item.source_url,
+                  index,
+                  postCode,
+                  caption: item.caption,
+                }
+              : null
+          }
+          uploadedMap={uploadedMap}
+          onUploaded={onUploaded}
+        />
 
         <div className="min-h-5" aria-live="polite">
           {error && (

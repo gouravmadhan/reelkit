@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import R2UploadActions from "@/components/R2UploadActions";
 import { fetchVerified, saveBlob } from "@/lib/media";
+import type { StoredMediaRecord } from "@/lib/media-types";
 import type { SourceItem, Version } from "@/lib/pagesource";
 
 type Busy = "video" | "image" | null;
@@ -18,21 +20,31 @@ export default function SourceCard({
   number,
   total,
   stem,
+  postCode,
+  username,
+  sourceUrl,
   video,
   image,
   videoPick,
   imagePick,
   onPick,
+  uploadedMap,
+  onUploaded,
 }: {
   item: SourceItem;
   number: number;
   total: number;
   stem: string;
+  postCode?: string;
+  username?: string;
+  sourceUrl?: string;
   video: Version | null;
   image: Version | null;
   videoPick: number;
   imagePick: number;
   onPick: (kind: "v" | "i", index: number) => void;
+  uploadedMap: Record<string, StoredMediaRecord>;
+  onUploaded: (lookupKey: string, record: StoredMediaRecord) => void;
 }) {
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState("");
@@ -175,6 +187,53 @@ export default function SourceCard({
             </button>
           ) : null}
         </div>
+
+        {(video || image) && (
+          <R2UploadActions
+            primary={
+              video
+                ? {
+                    mediaUrl: video.url,
+                    mediaType: "video",
+                    filename: `${stem}-${number}.mp4`,
+                    sourceUrl,
+                    index: number - 1,
+                    postCode,
+                    username,
+                    width: video.width,
+                    height: video.height,
+                  }
+                : {
+                    mediaUrl: image!.url,
+                    mediaType: "image",
+                    filename: `${stem}-${number}.jpg`,
+                    sourceUrl,
+                    index: number - 1,
+                    postCode,
+                    username,
+                    width: image!.width,
+                    height: image!.height,
+                  }
+            }
+            thumbnail={
+              video && image
+                ? {
+                    mediaUrl: image.url,
+                    mediaType: "thumbnail",
+                    filename: `${stem}-${number}-thumbnail.jpg`,
+                    sourceUrl,
+                    index: number - 1,
+                    postCode,
+                    username,
+                    width: image.width,
+                    height: image.height,
+                  }
+                : null
+            }
+            uploadedMap={uploadedMap}
+            onUploaded={onUploaded}
+          />
+        )}
 
         <div className="min-h-5" aria-live="polite">
           {error && (

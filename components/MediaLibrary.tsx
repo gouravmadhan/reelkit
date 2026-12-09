@@ -1,0 +1,566 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import {
+  formatBytes,
+  mediaTypeLabel,
+  type MediaLibraryResponse,
+  type StoredMediaRecord,
+  type StoredMediaType,
+} from "@/lib/media-types";
+
+type TypeFilter = "all" | StoredMediaType;
+type SortOption = "newest" | "oldest" | "largest";
+
+const PAGE_SIZE = 24;
+
+export default function MediaLibrary() {
+  const [items, setItems] = useState<StoredMediaRecord[]>([]);
+  const [counts, setCounts] = useState({ all: 0, image: 0, video: 0, thumbnail: 0 });
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [sort, setSort] = useState<SortOption>("newest");
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [statusNote, setStatusNote] = useState("");
+  const [configured, setConfigured] = useState(true);
+  const [r2Configured, setR2Configured] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [previewItem, setPreviewItem] = useState<StoredMediaRecord | null>(null);
+
+  // Debounce search input slightly to avoid redundant API requests while typing.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = searchInput.trim();
+      setSearchQuery((prev) => {
+        if (prev !== next) {
+          setLoading(true);
+          setPage(1);
+        }
+        return next;
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const params = new URLSearchParams({
+      type: typeFilter,
+      sort,
+      page: String(page),
+      limit: String(PAGE_SIZE),
+    });
+    if (searchQuery) params.set("q", searchQuery);
+
+    fetch(`/api/media?${params.toString()}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const data = (await response.json()) as MediaLibraryResponse;
+        if (controller.signal.aborted) return;
+
+        setConfigured(data.configured !== false);
+        setR2Configured(data.r2Configured !== false);
+
+        if (!response.ok) {
+          setError(data?.error || "Failed to load Media Library.");
+          setItems([]);
+          return;
+        }
+
+        setError(data.error && !data.configured ? data.error : "");
+        setItems(Array.isArray(data.items) ? data.items : []);
+        setTotal(typeof data.total === "number" ? data.total : 0);
+        setCounts(data.counts || { all: 0, image: 0, video: 0, thumbnail: 0 });
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setError("Could not reach the server to load your Media Library.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [typeFilter, sort, page, searchQuery, refreshTick]);
+
+  const triggerReload = useCallback(() => {
+    setError("");
+    setLoading(true);
+    setRefreshTick((t) => t + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!previewItem) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewItem(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewItem]);
+
+  async function handleDelete(item: StoredMediaRecord) {
+    setDeletingId(item.id);
+    setError("");
+    setStatusNote("");
+    try {
+      const response = await fetch(`/api/media/${item.id}`, {
+        method: "DELETE",
+        cache: "no-store",
+      });
+      const data = (await response.json().catch(() => null)) as {
+        success?: boolean;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || "Failed to delete media item.");
+      }
+
+      setConfirmDeleteId(null);
+      if (previewItem?.id === item.id) setPreviewItem(null);
+      setStatusNote(`Deleted "${item.originalFilename}" from Cloudflare R2 and MongoDB.`);
+      triggerReload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete media.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const filterTabs: Array<{ id: TypeFilter; label: string; count: number }> = [
+    { id: "all", label: "All", count: counts.all },
+    { id: "image", label: "Images", count: counts.image },
+    { id: "video", label: "Videos", count: counts.video },
+    { id: "thumbnail", label: "Thumbnails", count: counts.thumbnail },
+  ];
+
+  return (
+    <div className="w-full">
+      {(!configured || !r2Configured) && (
+        <div
+          role="alert"
+          className="mb-6 rounded-2xl border border-danger/30 bg-danger/10 p-4 text-sm text-ink"
+        >
+          <p className="font-semibold text-danger">Storage setup incomplete</p>
+          <p className="mt-1 text-muted">
+            {!configured
+              ? "MongoDB is not configured (set MONGODB_URI). "
+              : ""}
+            {!r2Configured
+              ? "Cloudflare R2 credentials are missing (set CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_R2_ACCESS_KEY_ID, CLOUDFLARE_R2_SECRET_ACCESS_KEY, and CLOUDFLARE_R2_BUCKET_NAME)."
+              : ""}
+          </p>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-paper p-3 sm:p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <label htmlFor="library-search" className="sr-only">
+              Search stored media
+            </label>
+            <input
+              id="library-search"
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search by filename, @username, post code, caption, or format…"
+              className="h-11 w-full rounded-xl border border-line bg-canvas px-4 text-sm text-ink placeholder:text-muted/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-xs text-muted sm:text-sm">
+              Sort
+              <select
+                value={sort}
+                onChange={(e) => {
+                  setError("");
+                  setLoading(true);
+                  setPage(1);
+                  setSort(e.target.value as SortOption);
+                }}
+                className="h-11 rounded-xl border border-line bg-canvas px-3 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="largest">Largest size</option>
+              </select>
+            </label>
+
+            <button
+              type="button"
+              onClick={triggerReload}
+              disabled={loading}
+              className="btn-secondary h-11 shrink-0 text-sm"
+            >
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {filterTabs.map((tab) => {
+            const active = typeFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  if (typeFilter !== tab.id) {
+                    setError("");
+                    setLoading(true);
+                    setPage(1);
+                    setTypeFilter(tab.id);
+                  }
+                }}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                  active
+                    ? "border-accent bg-accent/15 text-ink"
+                    : "border-line text-muted hover:text-ink"
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span className="rounded-full bg-canvas/80 px-2 py-0.5 text-xs text-muted">
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div aria-live="polite" className="mt-4 min-h-6">
+        {error && (
+          <p role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
+            {error}
+          </p>
+        )}
+        {!error && statusNote && (
+          <p role="status" className="text-sm text-ok">
+            {statusNote}
+          </p>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="h-96 animate-pulse rounded-xl border border-line bg-paper/60"
+            />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="mt-6 rounded-2xl border border-line bg-paper p-8 text-center">
+          <h2 className="font-display text-2xl text-ink">
+            {searchQuery || typeFilter !== "all"
+              ? "No matching media found"
+              : "Your Media Library is empty"}
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-muted">
+            {searchQuery || typeFilter !== "all"
+              ? "Try clearing your search or switching the media type filter."
+              : "Extract any Instagram photo, video, Reel, or story and click Upload to R2 to store it permanently here."}
+          </p>
+          <div className="mt-5 flex justify-center gap-3">
+            {(searchQuery || typeFilter !== "all") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError("");
+                  setLoading(true);
+                  setSearchInput("");
+                  setSearchQuery("");
+                  setTypeFilter("all");
+                  setPage(1);
+                }}
+                className="btn-secondary"
+              >
+                Reset filters
+              </button>
+            )}
+            <Link href="/" className="btn-primary">
+              Go to Extractor
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="mt-4 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {items.map((item) => {
+              const isVideo = item.mediaType === "video";
+              const isConfirming = confirmDeleteId === item.id;
+              const isDeleting = deletingId === item.id;
+              const uploadedDate = new Date(item.uploadedAt).toLocaleString(undefined, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              });
+
+              return (
+                <article
+                  key={item.id}
+                  className="flex h-full flex-col overflow-hidden rounded-xl border border-line bg-paper"
+                >
+                  <div className="relative aspect-[4/5] w-full shrink-0 overflow-hidden bg-black/40">
+                    {isVideo ? (
+                      <video
+                        src={item.previewUrl}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="h-full w-full object-contain"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewItem(item)}
+                        className="block h-full w-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        aria-label={`Preview ${item.originalFilename}`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.previewUrl}
+                          alt={item.originalFilename}
+                          loading="lazy"
+                          className="h-full w-full object-contain"
+                        />
+                      </button>
+                    )}
+
+                    <span className="absolute left-2 top-2 rounded-md bg-ink px-2 py-1 text-xs font-medium text-paper">
+                      {mediaTypeLabel(item.mediaType)}
+                    </span>
+                    <span className="absolute right-2 top-2 rounded-md bg-canvas/85 px-2 py-1 text-xs font-medium uppercase text-ink">
+                      {item.format}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-1 flex-col gap-3 p-3.5">
+                    <div className="min-w-0">
+                      <h3
+                        className="truncate text-sm font-semibold text-ink"
+                        title={item.originalFilename}
+                      >
+                        {item.originalFilename}
+                      </h3>
+                      <p className="mt-1 text-xs text-muted">
+                        {formatBytes(item.fileSize)} · {item.mimeType}
+                        {item.width && item.height ? ` · ${item.width} × ${item.height}` : ""}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted">Uploaded {uploadedDate}</p>
+                      {(item.username || item.postCode || item.sourceUrl) && (
+                        <p className="mt-1 truncate text-xs text-muted">
+                          {item.username ? `@${item.username}` : ""}
+                          {item.username && item.postCode ? " · " : ""}
+                          {item.postCode ? `Post ${item.postCode}` : ""}
+                          {item.sourceUrl && (
+                            <>
+                              {(item.username || item.postCode) ? " · " : ""}
+                              <a
+                                href={item.sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-accent underline underline-offset-2 hover:text-accent-strong"
+                              >
+                                Source post
+                              </a>
+                            </>
+                          )}
+                        </p>
+                      )}
+                      {item.caption && (
+                        <p className="mt-1.5 line-clamp-2 text-xs text-muted/90" title={item.caption}>
+                          {item.caption}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="mt-auto flex flex-col gap-2 pt-1">
+                      <div className="flex gap-2">
+                        <a
+                          href={item.downloadUrl}
+                          download={item.originalFilename}
+                          className="btn-primary min-w-0 flex-1 text-xs sm:text-sm"
+                        >
+                          Download
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewItem(item)}
+                          className="btn-secondary shrink-0 px-3 text-xs sm:text-sm"
+                        >
+                          Preview
+                        </button>
+                        <a
+                          href={item.previewUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-secondary shrink-0 px-3 text-xs sm:text-sm"
+                          title="Open original media in a new tab"
+                        >
+                          Open
+                        </a>
+                      </div>
+
+                      {isConfirming ? (
+                        <div className="flex items-center gap-2 rounded-lg border border-danger/40 bg-danger/10 p-2">
+                          <span className="flex-1 text-xs font-medium text-danger">
+                            Delete from R2 &amp; DB?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => void handleDelete(item)}
+                            className="rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-canvas hover:opacity-90 disabled:opacity-50"
+                          >
+                            {isDeleting ? "Deleting…" : "Confirm"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-ink hover:border-ink"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(item.id)}
+                          disabled={deletingId !== null}
+                          className="w-full rounded-lg border border-line/80 px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-danger/60 hover:text-danger"
+                        >
+                          Delete from R2 &amp; Library
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          {totalPages > 1 && (
+            <div className="mt-8 flex items-center justify-between gap-3 border-t border-line pt-4">
+              <p className="text-sm text-muted">
+                Page {page} of {totalPages} ({total} items)
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1 || loading}
+                  onClick={() => {
+                    setError("");
+                    setLoading(true);
+                    setPage((p) => Math.max(1, p - 1));
+                  }}
+                  className="btn-secondary"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => {
+                    setError("");
+                    setLoading(true);
+                    setPage((p) => Math.min(totalPages, p + 1));
+                  }}
+                  className="btn-secondary"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {previewItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewItem.originalFilename}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setPreviewItem(null)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-paper"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-ink">
+                  {previewItem.originalFilename}
+                </p>
+                <p className="text-xs text-muted">
+                  {mediaTypeLabel(previewItem.mediaType)} · {formatBytes(previewItem.fileSize)} ·{" "}
+                  {previewItem.mimeType}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <a
+                  href={previewItem.downloadUrl}
+                  download={previewItem.originalFilename}
+                  className="btn-primary min-h-9 px-3 text-xs sm:text-sm"
+                >
+                  Download
+                </a>
+                <a
+                  href={previewItem.previewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary min-h-9 px-3 text-xs sm:text-sm"
+                >
+                  Open tab
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewItem(null)}
+                  className="btn-secondary min-h-9 px-3 text-xs sm:text-sm"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-1 items-center justify-center overflow-auto bg-black/60 p-4">
+              {previewItem.mediaType === "video" ? (
+                <video
+                  src={previewItem.previewUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="max-h-[72vh] w-auto max-w-full rounded-lg"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={previewItem.previewUrl}
+                  alt={previewItem.originalFilename}
+                  className="max-h-[72vh] w-auto max-w-full rounded-lg object-contain"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

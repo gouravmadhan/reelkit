@@ -1,0 +1,96 @@
+import { Collection, Db, MongoClient, ObjectId } from "mongodb";
+import type { StoredMediaType } from "@/lib/media-types";
+
+export interface MediaDocument {
+  _id?: ObjectId;
+  originalUrl: string;
+  canonicalKey: string;
+  r2Key: string;
+  r2Url: string;
+  mediaType: StoredMediaType;
+  originalFilename: string;
+  format: string;
+  mimeType: string;
+  fileSize: number;
+  uploadedAt: Date;
+  sourceUrl: string | null;
+  postCode: string | null;
+  username: string | null;
+  caption: string | null;
+  width: number | null;
+  height: number | null;
+  itemIndex: number | null;
+}
+
+const COLLECTION_NAME = "media_items";
+
+interface MongoGlobalCache {
+  clientPromise?: Promise<MongoClient>;
+  indexesPromise?: Promise<void>;
+}
+
+const globalForMongo = globalThis as unknown as {
+  __reelkitMongo?: MongoGlobalCache;
+};
+
+function getCache(): MongoGlobalCache {
+  if (!globalForMongo.__reelkitMongo) {
+    globalForMongo.__reelkitMongo = {};
+  }
+  return globalForMongo.__reelkitMongo;
+}
+
+export function isMongoConfigured(): boolean {
+  return Boolean(process.env.MONGODB_URI?.trim());
+}
+
+function getMongoUri(): string {
+  const uri = process.env.MONGODB_URI?.trim();
+  if (!uri) {
+    throw new Error("MongoDB is not configured. Set MONGODB_URI in your environment.");
+  }
+  return uri;
+}
+
+function getDbName(): string {
+  return process.env.MONGODB_DB_NAME?.trim() || "reelkit";
+}
+
+export async function getMongoDb(): Promise<Db> {
+  const cache = getCache();
+  if (!cache.clientPromise) {
+    const client = new MongoClient(getMongoUri(), {
+      maxPoolSize: 10,
+      serverSelectionTimeoutMS: 8_000,
+    });
+    cache.clientPromise = client.connect().catch((err) => {
+      cache.clientPromise = undefined;
+      throw err;
+    });
+  }
+  const client = await cache.clientPromise;
+  return client.db(getDbName());
+}
+
+export async function getMediaCollection(): Promise<Collection<MediaDocument>> {
+  const db = await getMongoDb();
+  const collection = db.collection<MediaDocument>(COLLECTION_NAME);
+  const cache = getCache();
+
+  if (!cache.indexesPromise) {
+    cache.indexesPromise = Promise.all([
+      collection.createIndex({ canonicalKey: 1 }, { unique: true }),
+      collection.createIndex({ uploadedAt: -1 }),
+      collection.createIndex({ mediaType: 1, uploadedAt: -1 }),
+      collection.createIndex({ postCode: 1 }),
+    ])
+      .then(() => undefined)
+      .catch((err) => {
+        cache.indexesPromise = undefined;
+        throw err;
+      });
+  }
+
+  await cache.indexesPromise;
+  return collection;
+}

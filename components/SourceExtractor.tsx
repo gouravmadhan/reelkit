@@ -1,11 +1,13 @@
 "use client";
 
 import JSZip from "jszip";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import SourceCard from "@/components/SourceCard";
 import { fileStem } from "@/lib/filename";
 import { fetchVerified, saveBlob } from "@/lib/media";
+import type { StoredMediaRecord, StoredMediaType } from "@/lib/media-types";
 import { expiryOf, parseMedia, shortcodeOf, type ParseResult } from "@/lib/pagesource";
+import { checkUploadedMedia } from "@/lib/r2-client";
 
 type Filter = "all" | "video" | "image";
 
@@ -24,6 +26,7 @@ export default function SourceExtractor({
   const [quality, setQuality] = useState<"best" | "low">("best");
   const [choice, setChoice] = useState<Record<string, number>>({});
   const [zipping, setZipping] = useState(false);
+  const [uploadedMap, setUploadedMap] = useState<Record<string, StoredMediaRecord>>({});
 
   const viewSource = useMemo(() => {
     const t = link.trim().replace(/^view-source:/i, "");
@@ -67,12 +70,6 @@ export default function SourceExtractor({
   }
 
   // Quality: a per-item choice wins, otherwise the global setting (highest or lowest).
-  const pickOf = (i: number, kind: "v" | "i", length: number) => {
-    const c = choice[`${i}:${kind}`];
-    if (c !== undefined && c < length) return c;
-    return quality === "low" ? length - 1 : 0;
-  };
-
   const tags = useMemo(() => {
     const all = new Map<string, { username: string; name: string; source: string }>();
     const put = (t: { username: string; name: string; source: string }) => {
@@ -85,17 +82,48 @@ export default function SourceExtractor({
     return [...all.values()];
   }, [result, items]);
 
-  const rows = items.map((item, i) => {
-    const vPick = item.videos.length ? pickOf(i, "v", item.videos.length) : 0;
-    const iPick = item.images.length ? pickOf(i, "i", item.images.length) : 0;
-    return {
-      item,
-      vPick,
-      iPick,
-      video: item.videos.length ? item.videos[vPick] : null,
-      image: item.images.length ? item.images[iPick] : null,
+  const rows = useMemo(
+    () =>
+      items.map((item, i) => {
+        const pick = (kind: "v" | "i", length: number) => {
+          const c = choice[`${i}:${kind}`];
+          if (c !== undefined && c < length) return c;
+          return quality === "low" ? length - 1 : 0;
+        };
+        const vPick = item.videos.length ? pick("v", item.videos.length) : 0;
+        const iPick = item.images.length ? pick("i", item.images.length) : 0;
+        return {
+          item,
+          vPick,
+          iPick,
+          video: item.videos.length ? item.videos[vPick] : null,
+          image: item.images.length ? item.images[iPick] : null,
+        };
+      }),
+    [items, choice, quality]
+  );
+
+  useEffect(() => {
+    const checkList: Array<{ mediaUrl: string; mediaType: StoredMediaType }> = [];
+    for (const r of rows) {
+      if (r.video) {
+        checkList.push({ mediaUrl: r.video.url, mediaType: "video" });
+        if (r.image) checkList.push({ mediaUrl: r.image.url, mediaType: "thumbnail" });
+      } else if (r.image) {
+        checkList.push({ mediaUrl: r.image.url, mediaType: "image" });
+      }
+    }
+    if (!checkList.length) return;
+    let active = true;
+    void checkUploadedMedia(checkList).then((found) => {
+      if (active && Object.keys(found).length) {
+        setUploadedMap((prev) => ({ ...prev, ...found }));
+      }
+    });
+    return () => {
+      active = false;
     };
-  });
+  }, [rows]);
 
   const visible = rows.filter((r) => (filter === "video" ? r.video : filter === "image" ? !r.video && r.image : true));
 
@@ -322,11 +350,18 @@ export default function SourceExtractor({
                   number={i + 1}
                   total={items.length}
                   stem={stemOf(r.item)}
+                  postCode={result?.code || undefined}
+                  username={r.item.user || result?.user || undefined}
+                  sourceUrl={/^https?:\/\//i.test(link.trim()) ? link.trim() : undefined}
                   video={r.video}
                   image={r.image}
                   videoPick={r.vPick}
                   imagePick={r.iPick}
                   onPick={(kind, index) => setChoice((c) => ({ ...c, [`${i}:${kind}`]: index }))}
+                  uploadedMap={uploadedMap}
+                  onUploaded={(key, record) =>
+                    setUploadedMap((prev) => ({ ...prev, [key]: record }))
+                  }
                 />
               ) : null
             )}

@@ -11,6 +11,8 @@ import {
   saveBlob,
   type MediaItem,
 } from "@/lib/media";
+import { extractPostCodeFromUrl, type StoredMediaRecord, type StoredMediaType } from "@/lib/media-types";
+import { checkUploadedMedia } from "@/lib/r2-client";
 
 const STAGES = [
   "Connecting to Instagram…",
@@ -38,6 +40,8 @@ export default function Downloader({
   const [stage, setStage] = useState(0);
   const [zipping, setZipping] = useState(false);
   const [stem, setStem] = useState("reelkit");
+  const [postCode, setPostCode] = useState<string | undefined>(undefined);
+  const [uploadedMap, setUploadedMap] = useState<Record<string, StoredMediaRecord>>({});
 
   useEffect(() => {
     if (!loading) return;
@@ -86,8 +90,30 @@ export default function Downloader({
         return;
       }
 
-      setStem(stemFromUrl(typeof data?.meta?.resolvedUrl === "string" ? data.meta.resolvedUrl : trimmed));
+      const resolvedSource = typeof data?.meta?.resolvedUrl === "string" ? data.meta.resolvedUrl : trimmed;
+      setStem(stemFromUrl(resolvedSource));
+      setPostCode(extractPostCodeFromUrl(resolvedSource) || undefined);
+      setUploadedMap({});
       setMedia(results);
+
+      const checkList: Array<{ mediaUrl: string; mediaType: StoredMediaType }> = [];
+      for (const entry of results) {
+        const u = mediaUrlOf(entry);
+        if (u) {
+          checkList.push({
+            mediaUrl: u,
+            mediaType: entry.type === "video" ? "video" : "image",
+          });
+        }
+        if (entry.type === "video" && entry.thumbnail) {
+          checkList.push({ mediaUrl: entry.thumbnail, mediaType: "thumbnail" });
+        }
+      }
+      void checkUploadedMedia(checkList).then((found) => {
+        if (Object.keys(found).length) {
+          setUploadedMap((prev) => ({ ...prev, ...found }));
+        }
+      });
       const ms = data?.meta?.durationMs;
       const took = typeof ms === "number" && ms >= 1000 ? ` in ${(ms / 1000).toFixed(1)}s` : "";
       const resolved =
@@ -119,6 +145,8 @@ export default function Downloader({
   function handleClear() {
     setUrl("");
     setMedia([]);
+    setUploadedMap({});
+    setPostCode(undefined);
     setError("");
     setSuccess("");
   }
@@ -250,6 +278,11 @@ export default function Downloader({
                 index={index}
                 total={media.length}
                 stem={stem}
+                postCode={postCode}
+                uploadedMap={uploadedMap}
+                onUploaded={(key, record) =>
+                  setUploadedMap((prev) => ({ ...prev, [key]: record }))
+                }
               />
             ))}
           </div>

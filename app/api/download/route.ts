@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { resolveInstagramResilient, type ResilientMediaItem } from "@/lib/instagram/resilient";
 import { isSharePath, resolveShareUrl } from "@/lib/instagram/share";
+import { normalizePostUrl } from "@/lib/instagram/url";
 
 export const maxDuration = 30;
 
@@ -67,6 +68,9 @@ export async function POST(request: Request) {
         { status: 400, headers: { "X-Request-Id": requestId } },
       );
     }
+
+    // /<username>/p/<code>/ is the same post as /p/<code>/.
+    parsedUrl = normalizePostUrl(parsedUrl);
 
     if (!isSupportedPath(parsedUrl)) {
       return NextResponse.json(

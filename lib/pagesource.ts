@@ -20,6 +20,9 @@ export interface SourceItem {
   videos: Version[];
   images: Version[];
   mentions: Mention[];
+  /** Account the item belongs to, and the item's own id (stories), when the page names them. */
+  user?: string;
+  id?: string;
 }
 
 export interface ParseResult {
@@ -221,15 +224,23 @@ const childrenOf = (n: Obj): Obj[] =>
       ? n.edge_sidecar_to_children.edges.map((e: Obj) => e.node).filter(Boolean)
       : [];
 
-const toItem = (n: Obj): SourceItem => {
+const toItem = (n: Obj, parent?: Obj): SourceItem => {
+  const user: string = n.user?.username || n.owner?.username || parent?.user?.username || parent?.owner?.username || "";
+  const rawId = n.pk ?? n.id ?? "";
+  const id = String(rawId).split("_")[0];
+  const withIds = (it: SourceItem): SourceItem => ({ ...it, ...(user ? { user } : {}), ...(id ? { id } : {}) });
   if (n.image_versions2 || n.video_versions) {
-    return mk(versions(n.video_versions), versions(n.image_versions2 && n.image_versions2.candidates), mentionsOf(n));
+    return withIds(
+      mk(versions(n.video_versions), versions(n.image_versions2 && n.image_versions2.candidates), mentionsOf(n))
+    );
   }
   const d = n.dimensions || {}; // older GraphQL shape
-  return mk(
-    n.video_url ? [{ url: n.video_url, width: d.width, height: d.height }] : [],
-    n.display_url ? [{ url: n.display_url, width: d.width, height: d.height }] : [],
-    mentionsOf(n)
+  return withIds(
+    mk(
+      n.video_url ? [{ url: n.video_url, width: d.width, height: d.height }] : [],
+      n.display_url ? [{ url: n.display_url, width: d.width, height: d.height }] : [],
+      mentionsOf(n)
+    )
   );
 };
 
@@ -260,7 +271,7 @@ function parseCore(source: string, code = ""): ParseResult {
   const children = new Set<Obj>();
   nodes.forEach((n) => childrenOf(n).forEach((c) => children.add(c)));
   const top = nodes.filter((n) => !children.has(n));
-  const itemsOf = (n: Obj) => (childrenOf(n).length ? childrenOf(n) : [n]).map(toItem);
+  const itemsOf = (n: Obj) => (childrenOf(n).length ? childrenOf(n).map((c: Obj) => toItem(c, n)) : [toItem(n)]);
   const codeOf = (n: Obj): string => n.code || n.shortcode || "";
   const userOf = (n: Obj): string => n.user?.username || n.owner?.username || "";
   const usable = (list: SourceItem[]) => list.filter((x) => x.video || x.image);
@@ -309,6 +320,7 @@ export function expiryOf(url: string): Date | null {
 // Parses the page and adds every mention sticker found anywhere in the source to `tags`.
 export function parseMedia(source: string, code = ""): ParseResult {
   const result = parseCore(source, code);
+  if (!result.user) result.user = result.items.find((i) => i.user)?.user || "";
   const known = new Set(
     [...result.tags, ...result.items.flatMap((i) => i.mentions)].map((t) => t.username.toLowerCase())
   );

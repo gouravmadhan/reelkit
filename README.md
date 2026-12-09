@@ -8,6 +8,7 @@ A small, single-page web app for saving photos, videos, Reels, stories, thumbnai
 - **Paste page source:** open the link's `view-source:` version while logged in to Instagram, copy the page, paste it, and extract stories, posts, Reels and carousels, including accounts you follow. Parsing happens in your browser
 - Choose the quality of each video or photo from every version Instagram lists, or set highest/lowest for everything
 - Tagged accounts are listed and can be copied
+- Files are named after their post (for example `DgpZwj-EkIM-1.jpg`, `DgpZwj-EkIM-1-thumbnail.jpg`, or `username-code-1.mp4` when the username is known), so each post's downloads have distinct names
 - Download individual photos, videos and Reels
 - Download a video's thumbnail separately
 - Carousel posts are split into individual items, each with its own download button, plus "Download all as ZIP"
@@ -38,6 +39,7 @@ components/
   SourceCard.tsx          Card for page-source media
 lib/
   media.ts                Shared types, download helpers, file-type check
+  filename.ts             File naming from username / post code
   pagesource.ts           Page-source parser (stories, posts, Reels, carousels)
   instagram/
     resilient.ts          Primary extractor (crawler, embed and GraphQL strategies)

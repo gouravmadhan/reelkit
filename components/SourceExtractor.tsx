@@ -3,6 +3,7 @@
 import JSZip from "jszip";
 import { useMemo, useState } from "react";
 import SourceCard from "@/components/SourceCard";
+import { fileStem } from "@/lib/filename";
 import { fetchVerified, saveBlob } from "@/lib/media";
 import { expiryOf, parseMedia, shortcodeOf, type ParseResult } from "@/lib/pagesource";
 
@@ -30,7 +31,9 @@ export default function SourceExtractor({
   }, [link]);
 
   const items = useMemo(() => result?.items ?? [], [result]);
-  const prefix = result?.code || "story";
+  // Named after the post: username-code, code, or username-storyId; the item number follows.
+  const stemOf = (item: { user?: string; id?: string }) =>
+    fileStem({ username: item.user || result?.user, code: result?.code, id: item.id }, "story");
 
   function extract() {
     setError("");
@@ -108,17 +111,17 @@ export default function SourceExtractor({
         const n = i + 1;
         if (r.video) {
           const { blob, ext } = await fetchVerified(r.video.url, true, i);
-          zip.file(`${prefix}-${n}.${ext}`, blob);
+          zip.file(`${stemOf(r.item)}-${n}.${ext}`, blob);
           count++;
         } else if (r.image) {
           const { blob, ext } = await fetchVerified(r.image.url, false, i);
-          zip.file(`${prefix}-${n}.${ext}`, blob);
+          zip.file(`${stemOf(r.item)}-${n}.${ext}`, blob);
           count++;
         }
       }
       if (!count) throw new Error("Nothing to download with this filter.");
       const archive = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
-      saveBlob(archive, `${prefix}-media.zip`);
+      saveBlob(archive, `${fileStem({ username: result?.user, code: result?.code }, "stories")}-media.zip`);
       setNote("ZIP saved to your device.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't create the ZIP.");
@@ -318,7 +321,7 @@ export default function SourceExtractor({
                   item={r.item}
                   number={i + 1}
                   total={items.length}
-                  prefix={prefix}
+                  stem={stemOf(r.item)}
                   video={r.video}
                   image={r.image}
                   videoPick={r.vPick}

@@ -15,10 +15,12 @@ export default function MediaCard({
   item,
   index,
   total,
+  stem,
 }: {
   item: MediaItem;
   index: number;
   total: number;
+  stem: string;
 }) {
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState("");
@@ -36,14 +38,14 @@ export default function MediaCard({
     setDone(false);
     try {
       if (kind === "thumbnail") {
-        const endpoint = buildDownloadEndpoint(item.thumbnail!, index, undefined, "thumbnail");
-        const { blob, filename } = await fetchFile(endpoint, `reelkit-thumbnail-${index + 1}.jpg`);
+        const endpoint = buildDownloadEndpoint(item.thumbnail!, index, undefined, "thumbnail", stem);
+        const { blob, filename } = await fetchFile(endpoint, `${stem}-${index + 1}-thumbnail.jpg`);
         saveBlob(blob, filename);
       } else {
-        const endpoint = buildDownloadEndpoint(mediaUrl!, index, item.source_url);
+        const endpoint = buildDownloadEndpoint(mediaUrl!, index, item.source_url, undefined, stem);
         const { blob, filename } = await fetchFile(
           endpoint,
-          item.filename || `reelkit-${index + 1}.${isVideo ? "mp4" : "jpg"}`
+          `${stem}-${index + 1}.${isVideo ? "mp4" : "jpg"}`
         );
         saveBlob(blob, filename);
       }

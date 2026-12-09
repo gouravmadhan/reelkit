@@ -3,6 +3,7 @@
 import JSZip from "jszip";
 import { useEffect, useState } from "react";
 import MediaCard from "@/components/MediaCard";
+import { stemFromUrl } from "@/lib/filename";
 import {
   buildDownloadEndpoint,
   fetchFile,
@@ -36,6 +37,7 @@ export default function Downloader({
   const [loading, setLoading] = useState(false);
   const [stage, setStage] = useState(0);
   const [zipping, setZipping] = useState(false);
+  const [stem, setStem] = useState("reelkit");
 
   useEffect(() => {
     if (!loading) return;
@@ -84,6 +86,7 @@ export default function Downloader({
         return;
       }
 
+      setStem(stemFromUrl(typeof data?.meta?.resolvedUrl === "string" ? data.meta.resolvedUrl : trimmed));
       setMedia(results);
       const ms = data?.meta?.durationMs;
       const took = typeof ms === "number" && ms >= 1000 ? ` in ${(ms / 1000).toFixed(1)}s` : "";
@@ -133,8 +136,8 @@ export default function Downloader({
         const mediaUrl = mediaUrlOf(item);
         if (!mediaUrl) continue;
         const { blob, filename } = await fetchFile(
-          buildDownloadEndpoint(mediaUrl, index, item.source_url),
-          item.filename || `reelkit-${index + 1}.${item.type === "video" ? "mp4" : "jpg"}`
+          buildDownloadEndpoint(mediaUrl, index, item.source_url, undefined, stem),
+          `${stem}-${index + 1}.${item.type === "video" ? "mp4" : "jpg"}`
         );
         zip.file(filename, blob);
       }
@@ -143,7 +146,7 @@ export default function Downloader({
         compression: "DEFLATE",
         compressionOptions: { level: 6 },
       });
-      saveBlob(archive, "reelkit-media.zip");
+      saveBlob(archive, `${stem}-media.zip`);
       setSuccess("ZIP saved to your device.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't create the ZIP.");
@@ -246,6 +249,7 @@ export default function Downloader({
                 item={item}
                 index={index}
                 total={media.length}
+                stem={stem}
               />
             ))}
           </div>

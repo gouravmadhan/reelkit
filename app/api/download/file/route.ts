@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { extractInstagramMedia } from "@/lib/instagram/extract";
+import { sanitizeStem } from "@/lib/filename";
 
 export const maxDuration = 60;
 
@@ -65,8 +66,8 @@ export async function GET(request: Request) {
       Number.parseInt(requestUrl.searchParams.get("index") || "0", 10) || 0
     );
 
-    const prefix =
-      requestUrl.searchParams.get("kind") === "thumbnail" ? "reelkit-thumbnail" : "reelkit";
+    const stem = sanitizeStem(requestUrl.searchParams.get("name"));
+    const isThumbnail = requestUrl.searchParams.get("kind") === "thumbnail";
 
     if (!mediaUrl && sourceUrl) {
       let parsedSource: URL;
@@ -138,7 +139,7 @@ export async function GET(request: Request) {
         if (freshUrl && freshUrl !== mediaUrl) {
           const retryResponse = await fetchMedia(freshUrl);
           if (retryResponse.ok) {
-            return buildDownloadResponse(retryResponse, freshUrl, requestedIndex, prefix);
+            return buildDownloadResponse(retryResponse, freshUrl, requestedIndex, stem, isThumbnail);
           }
         }
       }
@@ -149,7 +150,7 @@ export async function GET(request: Request) {
       );
     }
 
-    return buildDownloadResponse(response, mediaUrl, requestedIndex, prefix);
+    return buildDownloadResponse(response, mediaUrl, requestedIndex, stem, isThumbnail);
   } catch (error) {
     console.error("MEDIA DOWNLOAD ERROR:", error);
 
@@ -164,12 +165,13 @@ function buildDownloadResponse(
   response: Response,
   mediaUrl: string,
   index: number,
-  prefix = "reelkit"
+  stem = "reelkit",
+  isThumbnail = false
 ): NextResponse {
   const contentType =
     response.headers.get("content-type") || "application/octet-stream";
   const extension = getExtension(contentType, mediaUrl);
-  const filename = `${prefix}-${index + 1}.${extension}`;
+  const filename = `${stem}-${index + 1}${isThumbnail ? "-thumbnail" : ""}.${extension}`;
 
   const headers = new Headers();
   headers.set("Content-Type", contentType);

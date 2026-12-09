@@ -1,8 +1,9 @@
 import { unstable_cache } from "next/cache";
 import { resolveInstagramDirect, type MediaItem } from "./direct";
+import { normalizePostUrl } from "./url";
 
 function normalizeInstagramUrl(url: string): string {
-  const parsed = new URL(url.trim());
+  const parsed = normalizePostUrl(new URL(url.trim()));
   parsed.protocol = "https:";
   parsed.hostname = "www.instagram.com";
   parsed.search = "";

@@ -19,9 +19,11 @@ export function buildDownloadEndpoint(
   mediaUrl: string,
   index: number,
   sourceUrl?: string,
-  kind?: "thumbnail"
+  kind?: "thumbnail",
+  name?: string
 ): string {
   const params = new URLSearchParams({ url: mediaUrl, index: String(index) });
+  if (name) params.set("name", name);
   if (sourceUrl) params.set("source", sourceUrl);
   if (kind) params.set("kind", kind);
   return `/api/download/file?${params.toString()}`;

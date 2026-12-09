@@ -17,7 +17,7 @@ export default function SourceCard({
   item,
   number,
   total,
-  prefix,
+  stem,
   video,
   image,
   videoPick,
@@ -27,7 +27,7 @@ export default function SourceCard({
   item: SourceItem;
   number: number;
   total: number;
-  prefix: string;
+  stem: string;
   video: Version | null;
   image: Version | null;
   videoPick: number;
@@ -46,7 +46,7 @@ export default function SourceCard({
     setDone(false);
     try {
       const { blob, ext } = await fetchVerified(target.url, kind === "video", number - 1);
-      saveBlob(blob, `${prefix}-${number}${kind === "image" && video ? "-thumbnail" : ""}.${ext}`);
+      saveBlob(blob, `${stem}-${number}${kind === "image" && video ? "-thumbnail" : ""}.${ext}`);
       setDone(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Download failed. Please try again.");

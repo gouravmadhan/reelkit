@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { resolveInstagramResilient, type ResilientMediaItem } from "@/lib/instagram/resilient";
+import { isSharePath, resolveShareUrl } from "@/lib/instagram/share";
 
 export const maxDuration = 30;
 
@@ -11,8 +12,7 @@ type MediaItem = ResilientMediaItem;
 function isSupportedPath(url: URL): boolean {
   const pathname = url.pathname.replace(/\/+$/, "").toLowerCase();
   return (
-    /^\/(p|reel|tv|reels)\/[^/]+$/.test(pathname) ||
-    /^\/share\/reel\/[^/]+$/.test(pathname)
+    /^\/(p|reel|tv|reels)\/[^/]+$/.test(pathname) || isSharePath(pathname)
   );
 }
 
@@ -79,7 +79,28 @@ export async function POST(request: Request) {
     }
 
     const startedAt = Date.now();
-    const media: MediaItem[] | null = await resolveResilientFallback(parsedUrl.toString());
+
+    // Share links (/share/...) redirect to the real post; read that address first.
+    let postUrl = parsedUrl.toString();
+    let resolvedUrl: string | undefined;
+    if (isSharePath(parsedUrl.pathname)) {
+      try {
+        resolvedUrl = await resolveShareUrl(postUrl);
+        postUrl = resolvedUrl;
+      } catch (error) {
+        console.warn("INSTAGRAM SHARE RESOLVE FAILED", { requestId, error });
+        return NextResponse.json(
+          {
+            error:
+              "Couldn't resolve that share link. Open it in your browser and paste the full post or Reel address instead.",
+            requestId,
+          },
+          { status: 502, headers: { "X-Request-Id": requestId } },
+        );
+      }
+    }
+
+    const media: MediaItem[] | null = await resolveResilientFallback(postUrl);
 
     const durationMs = Date.now() - startedAt;
 
@@ -108,7 +129,8 @@ export async function POST(request: Request) {
         meta: {
           requestId,
           mediaCount: media.length,
-          durationMs
+          durationMs,
+          ...(resolvedUrl ? { resolvedUrl } : {}),
         },
       },
       {

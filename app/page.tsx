@@ -16,7 +16,7 @@ export default function Home() {
           Save Instagram photos, videos and Reels.
         </h1>
         <p className="mt-4 max-w-xl text-lg text-muted">
-          Paste a link to a public post. Download each photo, video or thumbnail on its own,
+          Paste a link to a public post, Reel or share link. Download each photo, video or thumbnail on its own,
           or grab a whole carousel as a ZIP. For stories and accounts you follow, paste the page source instead.
         </p>
 

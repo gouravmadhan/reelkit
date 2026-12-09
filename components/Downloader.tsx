@@ -87,10 +87,10 @@ export default function Downloader({
       setMedia(results);
       const ms = data?.meta?.durationMs;
       const took = typeof ms === "number" && ms >= 1000 ? ` in ${(ms / 1000).toFixed(1)}s` : "";
+      const resolved =
+        typeof data?.meta?.resolvedUrl === "string" ? ` Share link resolved to ${data.meta.resolvedUrl}` : "";
       setSuccess(
-        results.length > 1
-          ? `Found ${results.length} items${took}.`
-          : `Found 1 item${took}.`
+        (results.length > 1 ? `Found ${results.length} items${took}.` : `Found 1 item${took}.`) + resolved
       );
     } catch (err) {
       setError(

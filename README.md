@@ -4,7 +4,7 @@ A small, single-page web app for saving photos, videos, Reels, stories, thumbnai
 
 ## Features
 
-- **Paste link:** fetch a public post, Reel or video URL (no login)
+- **Paste link:** fetch a public post, Reel or video URL (no login). Share links such as `instagram.com/share/<code>` also work: the server requests the link without following the redirect, reads the `Location` header and continues with the real post address
 - **Paste page source:** open the link's `view-source:` version while logged in to Instagram, copy the page, paste it, and extract stories, posts, Reels and carousels, including accounts you follow. Parsing happens in your browser
 - Choose the quality of each video or photo from every version Instagram lists, or set highest/lowest for everything
 - Tagged accounts are listed and can be copied
@@ -43,6 +43,7 @@ lib/
     resilient.ts          Primary extractor (crawler, embed and GraphQL strategies)
     direct.ts             Fallback extractor, also used to refresh expired links
     extract.ts            Validation + short cache around direct.ts
+    share.ts              Resolves /share/... links to the real post URL
 next.config.ts            SPA fallback redirect to "/"
 vercel.json               Framework preset
 ```

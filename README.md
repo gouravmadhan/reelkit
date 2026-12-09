@@ -94,6 +94,9 @@ vercel.json                      Framework preset
 ## Environment variables
 
 ```env
+APP_PASSWORD=your-strong-global-password                # Required to unlock the app (30-day browser session)
+AUTH_SECRET=                                            # Optional extra signing secret
+
 CLOUDFLARE_ACCOUNT_ID=your-cloudflare-account-id
 CLOUDFLARE_R2_ACCESS_KEY_ID=your-r2-access-key-id
 CLOUDFLARE_R2_SECRET_ACCESS_KEY=your-r2-secret-access-key
@@ -151,8 +154,8 @@ npm start
 
 1. Push this project to a GitHub, GitLab or Bitbucket repository.
 2. In Vercel, choose **Add New → Project** and import the repository.
-3. Add the environment variables (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, `CLOUDFLARE_R2_BUCKET_NAME`, `CLOUDFLARE_R2_PUBLIC_URL`, `MONGODB_URI`, `MONGODB_DB_NAME`).
-4. Click **Deploy** and test extraction, R2 upload, and `/library`.
+3. Add the environment variables (`APP_PASSWORD`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, `CLOUDFLARE_R2_BUCKET_NAME`, `CLOUDFLARE_R2_PUBLIC_URL`, `MONGODB_URI`, `MONGODB_DB_NAME`).
+4. Click **Deploy** and test signing in with `APP_PASSWORD` (your browser stays signed in for 30 days before auto-logout), extraction, R2 upload, and `/library`.
 
 ## Notes
 

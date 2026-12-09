@@ -1,6 +1,7 @@
 "use client";
 
 import JSZip from "jszip";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import MediaCard from "@/components/MediaCard";
 import { stemFromUrl } from "@/lib/filename";
@@ -32,6 +33,7 @@ export default function Downloader({
   onUrlChange: (value: string) => void;
   onUseSource: () => void;
 }) {
+  const router = useRouter();
   const setUrl = onUrlChange;
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [error, setError] = useState("");
@@ -77,6 +79,12 @@ export default function Downloader({
         cache: "no-store",
         signal: controller.signal,
       });
+      if (response.status === 401) {
+        router.replace("/login");
+        router.refresh();
+        return;
+      }
+
       const data = await response.json();
 
       if (!response.ok) {

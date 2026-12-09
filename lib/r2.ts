@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import {
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   GetObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -176,4 +177,59 @@ export async function deleteObjectFromR2(key: string): Promise<void> {
       Key: key,
     })
   );
+}
+
+export async function deleteObjectsFromR2(keys: string[]): Promise<{
+  deletedKeys: string[];
+  failedKeys: string[];
+}> {
+  if (!keys.length) return { deletedKeys: [], failedKeys: [] };
+
+  const cfg = requireR2Config();
+  const client = getR2Client(cfg);
+  const deletedKeys: string[] = [];
+  const failedKeys: string[] = [];
+
+  const BATCH_SIZE = 1000;
+  for (let i = 0; i < keys.length; i += BATCH_SIZE) {
+    const batch = keys.slice(i, i + BATCH_SIZE);
+    try {
+      const response = await client.send(
+        new DeleteObjectsCommand({
+          Bucket: cfg.bucketName,
+          Delete: {
+            Objects: batch.map((Key) => ({ Key })),
+            Quiet: false,
+          },
+        })
+      );
+      const failedSet = new Set(
+        (response.Errors ?? [])
+          .map((err) => err.Key)
+          .filter((key): key is string => Boolean(key))
+      );
+      for (const key of batch) {
+        if (failedSet.has(key)) failedKeys.push(key);
+        else deletedKeys.push(key);
+      }
+    } catch {
+      // Fallback to bounded-concurrency single-object deletes if batch DeleteObjects is rejected.
+      const CONCURRENCY = 10;
+      for (let j = 0; j < batch.length; j += CONCURRENCY) {
+        const slice = batch.slice(j, j + CONCURRENCY);
+        const results = await Promise.allSettled(
+          slice.map((key) =>
+            client.send(new DeleteObjectCommand({ Bucket: cfg.bucketName, Key: key }))
+          )
+        );
+        results.forEach((res, idx) => {
+          const key = slice[idx];
+          if (res.status === "fulfilled") deletedKeys.push(key);
+          else failedKeys.push(key);
+        });
+      }
+    }
+  }
+
+  return { deletedKeys, failedKeys };
 }

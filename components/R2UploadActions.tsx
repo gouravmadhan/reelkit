@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { StoredMediaRecord, UploadMediaRequest } from "@/lib/media-types";
-import { uploadLookupKey, uploadMediaToR2 } from "@/lib/r2-client";
+import { SessionExpiredError, uploadLookupKey, uploadMediaToR2 } from "@/lib/r2-client";
 
 export interface R2UploadTarget {
   mediaUrl: string;
@@ -29,6 +30,7 @@ export default function R2UploadActions({
   uploadedMap: Record<string, StoredMediaRecord>;
   onUploaded: (lookupKey: string, record: StoredMediaRecord) => void;
 }) {
+  const router = useRouter();
   const [uploading, setUploading] = useState<{ primary: boolean; thumbnail: boolean }>({
     primary: false,
     thumbnail: false,
@@ -77,6 +79,11 @@ export default function R2UploadActions({
           : `${label} uploaded to Cloudflare R2.`
       );
     } catch (err) {
+      if (err instanceof SessionExpiredError) {
+        router.replace("/login");
+        router.refresh();
+        return;
+      }
       setErrorMessage(
         err instanceof Error ? err.message : "Upload to R2 failed. Please try again."
       );

@@ -28,6 +28,13 @@ export async function checkUploadedMedia(
   }
 }
 
+export class SessionExpiredError extends Error {
+  constructor() {
+    super("Your 30-day session has expired. Redirecting to sign in…");
+    this.name = "SessionExpiredError";
+  }
+}
+
 export async function uploadMediaToR2(
   payload: UploadMediaRequest
 ): Promise<{ alreadyUploaded: boolean; item: StoredMediaRecord }> {
@@ -37,6 +44,10 @@ export async function uploadMediaToR2(
     body: JSON.stringify(payload),
     cache: "no-store",
   });
+
+  if (response.status === 401) {
+    throw new SessionExpiredError();
+  }
 
   const data = (await response.json().catch(() => null)) as {
     success?: boolean;

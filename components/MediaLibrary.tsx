@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   formatBytes,
@@ -16,6 +17,7 @@ type SortOption = "newest" | "oldest" | "largest";
 const PAGE_SIZE = 24;
 
 export default function MediaLibrary() {
+  const router = useRouter();
   const [items, setItems] = useState<StoredMediaRecord[]>([]);
   const [counts, setCounts] = useState({ all: 0, image: 0, video: 0, thumbnail: 0 });
   const [total, setTotal] = useState(0);
@@ -32,6 +34,8 @@ export default function MediaLibrary() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
   const [previewItem, setPreviewItem] = useState<StoredMediaRecord | null>(null);
 
   // Debounce search input slightly to avoid redundant API requests while typing.
@@ -40,6 +44,7 @@ export default function MediaLibrary() {
       const next = searchInput.trim();
       setSearchQuery((prev) => {
         if (prev !== next) {
+          setConfirmDeleteAll(false);
           setLoading(true);
           setPage(1);
         }
@@ -65,6 +70,11 @@ export default function MediaLibrary() {
       signal: controller.signal,
     })
       .then(async (response) => {
+        if (response.status === 401) {
+          router.replace("/login?next=/library");
+          router.refresh();
+          return;
+        }
         const data = (await response.json()) as MediaLibraryResponse;
         if (controller.signal.aborted) return;
 
@@ -91,7 +101,7 @@ export default function MediaLibrary() {
       });
 
     return () => controller.abort();
-  }, [typeFilter, sort, page, searchQuery, refreshTick]);
+  }, [typeFilter, sort, page, searchQuery, refreshTick, router]);
 
   const triggerReload = useCallback(() => {
     setError("");
@@ -117,6 +127,11 @@ export default function MediaLibrary() {
         method: "DELETE",
         cache: "no-store",
       });
+      if (response.status === 401) {
+        router.replace("/login?next=/library");
+        router.refresh();
+        return;
+      }
       const data = (await response.json().catch(() => null)) as {
         success?: boolean;
         error?: string;
@@ -137,7 +152,64 @@ export default function MediaLibrary() {
     }
   }
 
+  async function handleDeleteAll() {
+    setDeletingAll(true);
+    setError("");
+    setStatusNote("");
+    try {
+      const params = new URLSearchParams({ type: typeFilter });
+      if (searchQuery) params.set("q", searchQuery);
+
+      const response = await fetch(`/api/media?${params.toString()}`, {
+        method: "DELETE",
+        cache: "no-store",
+      });
+      if (response.status === 401) {
+        router.replace("/login?next=/library");
+        router.refresh();
+        return;
+      }
+      const data = (await response.json().catch(() => null)) as {
+        success?: boolean;
+        deletedCount?: number;
+        failedCount?: number;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || "Failed to delete media items.");
+      }
+
+      setConfirmDeleteAll(false);
+      setConfirmDeleteId(null);
+      setPreviewItem(null);
+      setPage(1);
+
+      const count = data.deletedCount ?? 0;
+      const failed = data.failedCount ?? 0;
+      setStatusNote(
+        failed > 0
+          ? `Deleted ${count} item${count === 1 ? "" : "s"}, but ${failed} could not be deleted from R2.`
+          : `Deleted ${count} item${count === 1 ? "" : "s"} from Cloudflare R2 and MongoDB.`
+      );
+      triggerReload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete all media.");
+    } finally {
+      setDeletingAll(false);
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const scopeLabel =
+    typeFilter === "image"
+      ? "images"
+      : typeFilter === "video"
+        ? "videos"
+        : typeFilter === "thumbnail"
+          ? "thumbnails"
+          : "items";
 
   const filterTabs: Array<{ id: TypeFilter; label: string; count: number }> = [
     { id: "all", label: "All", count: counts.all },
@@ -221,6 +293,7 @@ export default function MediaLibrary() {
                 aria-pressed={active}
                 onClick={() => {
                   if (typeFilter !== tab.id) {
+                    setConfirmDeleteAll(false);
                     setError("");
                     setLoading(true);
                     setPage(1);
@@ -240,7 +313,52 @@ export default function MediaLibrary() {
               </button>
             );
           })}
+
+          {configured && r2Configured && total > 0 && !loading && (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteAll((prev) => !prev)}
+              disabled={deletingAll || deletingId !== null}
+              className="ml-auto inline-flex min-h-9 items-center rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/20 disabled:opacity-50 sm:text-sm"
+            >
+              Delete all{typeFilter !== "all" ? ` ${scopeLabel}` : ""} ({total})
+            </button>
+          )}
         </div>
+
+        {confirmDeleteAll && (
+          <div
+            role="alertdialog"
+            aria-label="Confirm delete all media"
+            className="flex flex-col gap-3 rounded-xl border border-danger/40 bg-danger/10 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <p className="text-sm text-ink">
+              Permanently delete all{" "}
+              <strong className="text-danger">
+                {total} {total === 1 ? scopeLabel.replace(/s$/, "") : scopeLabel}
+              </strong>
+              {searchQuery ? ` matching “${searchQuery}”` : ""} from Cloudflare R2 and MongoDB?
+            </p>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={deletingAll}
+                onClick={() => void handleDeleteAll()}
+                className="rounded-lg bg-danger px-4 py-2 text-xs font-semibold text-canvas hover:opacity-90 disabled:opacity-50 sm:text-sm"
+              >
+                {deletingAll ? "Deleting all…" : "Confirm delete all"}
+              </button>
+              <button
+                type="button"
+                disabled={deletingAll}
+                onClick={() => setConfirmDeleteAll(false)}
+                className="rounded-lg border border-line bg-paper px-3 py-2 text-xs font-medium text-ink hover:border-ink sm:text-sm"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div aria-live="polite" className="mt-4 min-h-6">
@@ -424,7 +542,7 @@ export default function MediaLibrary() {
                           </span>
                           <button
                             type="button"
-                            disabled={isDeleting}
+                            disabled={isDeleting || deletingAll}
                             onClick={() => void handleDelete(item)}
                             className="rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-canvas hover:opacity-90 disabled:opacity-50"
                           >
@@ -432,7 +550,7 @@ export default function MediaLibrary() {
                           </button>
                           <button
                             type="button"
-                            disabled={isDeleting}
+                            disabled={isDeleting || deletingAll}
                             onClick={() => setConfirmDeleteId(null)}
                             className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-ink hover:border-ink"
                           >
@@ -443,7 +561,7 @@ export default function MediaLibrary() {
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(item.id)}
-                          disabled={deletingId !== null}
+                          disabled={deletingId !== null || deletingAll}
                           className="w-full rounded-lg border border-line/80 px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-danger/60 hover:text-danger"
                         >
                           Delete from R2 &amp; Library

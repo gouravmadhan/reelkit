@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { serializeMediaDocument } from "@/lib/media-serializer";
 import type { StoredMediaType } from "@/lib/media-types";
 import { getMediaCollection, isMongoConfigured, type MediaDocument } from "@/lib/mongodb";
-import { getR2ConfigStatus } from "@/lib/r2";
+import { deleteObjectsFromR2, getR2ConfigStatus } from "@/lib/r2";
 
 export const runtime = "nodejs";
 
@@ -11,6 +11,33 @@ const VALID_FILTERS = new Set(["all", "image", "video", "thumbnail"]);
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildFilters(searchParams: URLSearchParams) {
+  const typeParam = (searchParams.get("type") || "all").toLowerCase();
+  const typeFilter = VALID_FILTERS.has(typeParam) ? typeParam : "all";
+  const query = (searchParams.get("q") || "").trim().slice(0, 120);
+
+  const searchFilter: Filter<MediaDocument> = {};
+  if (query) {
+    const regex = new RegExp(escapeRegex(query), "i");
+    searchFilter.$or = [
+      { originalFilename: regex },
+      { username: regex },
+      { postCode: regex },
+      { caption: regex },
+      { mimeType: regex },
+      { format: regex },
+      { sourceUrl: regex },
+    ];
+  }
+
+  const fullFilter: Filter<MediaDocument> = {
+    ...searchFilter,
+    ...(typeFilter !== "all" ? { mediaType: typeFilter as StoredMediaType } : {}),
+  };
+
+  return { typeFilter, searchFilter, fullFilter };
 }
 
 export async function GET(request: Request) {
@@ -33,34 +60,13 @@ export async function GET(request: Request) {
     }
 
     const { searchParams } = new URL(request.url);
-    const typeParam = (searchParams.get("type") || "all").toLowerCase();
-    const typeFilter = VALID_FILTERS.has(typeParam) ? typeParam : "all";
-    const query = (searchParams.get("q") || "").trim().slice(0, 120);
+    const { searchFilter, fullFilter } = buildFilters(searchParams);
     const sortParam = searchParams.get("sort") || "newest";
     const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
     const limit = Math.min(
       60,
       Math.max(1, Number.parseInt(searchParams.get("limit") || "24", 10) || 24)
     );
-
-    const searchFilter: Filter<MediaDocument> = {};
-    if (query) {
-      const regex = new RegExp(escapeRegex(query), "i");
-      searchFilter.$or = [
-        { originalFilename: regex },
-        { username: regex },
-        { postCode: regex },
-        { caption: regex },
-        { mimeType: regex },
-        { format: regex },
-        { sourceUrl: regex },
-      ];
-    }
-
-    const fullFilter: Filter<MediaDocument> = {
-      ...searchFilter,
-      ...(typeFilter !== "all" ? { mediaType: typeFilter as StoredMediaType } : {}),
-    };
 
     const sort: Sort =
       sortParam === "oldest"
@@ -123,6 +129,83 @@ export async function GET(request: Request) {
         error: "Could not load media library from MongoDB.",
       },
       { status: 500, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const r2Status = getR2ConfigStatus();
+    if (!r2Status.configured) {
+      return NextResponse.json(
+        { error: "Cloudflare R2 is not configured." },
+        { status: 503 }
+      );
+    }
+
+    if (!isMongoConfigured()) {
+      return NextResponse.json(
+        { error: "MongoDB is not configured." },
+        { status: 503 }
+      );
+    }
+
+    const { searchParams } = new URL(request.url);
+    const { fullFilter } = buildFilters(searchParams);
+
+    const collection = await getMediaCollection();
+    const docs = await collection
+      .find(fullFilter, { projection: { _id: 1, r2Key: 1 } })
+      .toArray();
+
+    if (!docs.length) {
+      return NextResponse.json(
+        { success: true, deletedCount: 0, failedCount: 0 },
+        { status: 200, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const keys = docs.map((doc) => doc.r2Key);
+    const { deletedKeys, failedKeys } = await deleteObjectsFromR2(keys);
+
+    const deletedKeySet = new Set(deletedKeys);
+    const idsToDelete = docs
+      .filter((doc) => doc._id && deletedKeySet.has(doc.r2Key))
+      .map((doc) => doc._id!);
+
+    let deletedCount = 0;
+    if (idsToDelete.length) {
+      const dbResult = await collection.deleteMany({
+        _id: { $in: idsToDelete },
+      });
+      deletedCount = dbResult.deletedCount;
+    }
+
+    if (failedKeys.length > 0 && deletedCount === 0) {
+      return NextResponse.json(
+        { error: "Failed to delete media objects from Cloudflare R2." },
+        { status: 502 }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        deletedCount,
+        failedCount: failedKeys.length,
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (error) {
+    console.error("MEDIA BULK DELETE ERROR:", error);
+    return NextResponse.json(
+      {
+        error:
+          error instanceof Error
+            ? error.message
+            : "Failed to delete media from Cloudflare R2 and MongoDB.",
+      },
+      { status: 500 }
     );
   }
 }

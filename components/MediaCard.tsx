@@ -1,0 +1,127 @@
+"use client";
+
+import { useState } from "react";
+import {
+  buildDownloadEndpoint,
+  fetchFile,
+  mediaUrlOf,
+  saveBlob,
+  type MediaItem,
+} from "@/lib/media";
+
+type Busy = "media" | "thumbnail" | null;
+
+export default function MediaCard({
+  item,
+  index,
+  total,
+}: {
+  item: MediaItem;
+  index: number;
+  total: number;
+}) {
+  const [busy, setBusy] = useState<Busy>(null);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+
+  const mediaUrl = mediaUrlOf(item);
+  if (!mediaUrl) return null;
+
+  const isVideo = item.type === "video";
+  const hasThumb = isVideo && Boolean(item.thumbnail);
+
+  async function run(kind: Exclude<Busy, null>) {
+    setBusy(kind);
+    setError("");
+    setDone(false);
+    try {
+      if (kind === "thumbnail") {
+        const endpoint = buildDownloadEndpoint(item.thumbnail!, index, undefined, "thumbnail");
+        const { blob, filename } = await fetchFile(endpoint, `reelkit-thumbnail-${index + 1}.jpg`);
+        saveBlob(blob, filename);
+      } else {
+        const endpoint = buildDownloadEndpoint(mediaUrl!, index, item.source_url);
+        const { blob, filename } = await fetchFile(
+          endpoint,
+          item.filename || `reelkit-${index + 1}.${isVideo ? "mp4" : "jpg"}`
+        );
+        saveBlob(blob, filename);
+      }
+      setDone(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Download failed. Please try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <article className="flex h-full flex-col overflow-hidden rounded-xl border border-line bg-paper">
+      <div className="relative aspect-[4/5] w-full shrink-0 overflow-hidden bg-black/40">
+        {isVideo ? (
+          <video
+            src={mediaUrl}
+            poster={item.thumbnail || undefined}
+            controls
+            playsInline
+            preload="metadata"
+            className="h-full w-full object-contain"
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={item.thumbnail || mediaUrl}
+            alt={`Instagram photo ${index + 1}`}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-contain"
+          />
+        )}
+        <span className="absolute left-2 top-2 rounded-md bg-ink px-2 py-1 text-xs font-medium text-paper">
+          {isVideo ? "Video" : "Photo"}
+          {total > 1 ? ` ${index + 1}/${total}` : ""}
+        </span>
+      </div>
+
+      <div className="mt-auto flex flex-col gap-2 p-3">
+        <p className="h-4 text-xs leading-4 text-muted">
+          {item.width && item.height ? `${item.width} × ${item.height}` : ""}
+        </p>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => run("media")}
+            disabled={busy !== null}
+            className="btn-primary min-w-0 flex-1"
+          >
+            {busy === "media" ? "Downloading…" : isVideo ? "Download video" : "Download photo"}
+          </button>
+          {hasThumb && (
+            <button
+              type="button"
+              onClick={() => run("thumbnail")}
+              disabled={busy !== null}
+              className="btn-secondary shrink-0"
+            >
+              {busy === "thumbnail" ? "Saving…" : "Thumbnail"}
+            </button>
+          )}
+        </div>
+
+        <div className="min-h-5" aria-live="polite">
+          {error && (
+            <p role="alert" className="text-sm leading-5 text-danger">
+              {error}
+            </p>
+          )}
+          {done && !error && (
+            <p role="status" className="text-sm leading-5 text-ok">
+              Saved to your device.
+            </p>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}

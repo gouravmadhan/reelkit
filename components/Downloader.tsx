@@ -1,0 +1,256 @@
+"use client";
+
+import JSZip from "jszip";
+import { useEffect, useState } from "react";
+import MediaCard from "@/components/MediaCard";
+import {
+  buildDownloadEndpoint,
+  fetchFile,
+  mediaUrlOf,
+  saveBlob,
+  type MediaItem,
+} from "@/lib/media";
+
+const STAGES = [
+  "Connecting to Instagram…",
+  "Finding the media…",
+  "Almost ready…",
+];
+
+const REQUEST_TIMEOUT_MS = 30_000;
+const ZIP_LIMIT = 20;
+
+export default function Downloader({
+  url,
+  onUrlChange,
+  onUseSource,
+}: {
+  url: string;
+  onUrlChange: (value: string) => void;
+  onUseSource: () => void;
+}) {
+  const setUrl = onUrlChange;
+  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [stage, setStage] = useState(0);
+  const [zipping, setZipping] = useState(false);
+
+  useEffect(() => {
+    if (!loading) return;
+    const a = window.setTimeout(() => setStage(1), 2500);
+    const b = window.setTimeout(() => setStage(2), 8000);
+    return () => {
+      window.clearTimeout(a);
+      window.clearTimeout(b);
+    };
+  }, [loading]);
+
+  async function handleFetch() {
+    setError("");
+    setSuccess("");
+    setMedia([]);
+
+    const trimmed = url.trim();
+    if (!trimmed) {
+      setError("Paste an Instagram post or Reel link first.");
+      return;
+    }
+
+    setStage(0);
+    setLoading(true);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+      const response = await fetch("/api/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: trimmed }),
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        setError(data?.error || "Something went wrong. Please try again.");
+        return;
+      }
+
+      const results: MediaItem[] = Array.isArray(data?.media) ? data.media : [];
+      if (!results.length) {
+        setError("No downloadable media was found in that post.");
+        return;
+      }
+
+      setMedia(results);
+      const ms = data?.meta?.durationMs;
+      const took = typeof ms === "number" && ms >= 1000 ? ` in ${(ms / 1000).toFixed(1)}s` : "";
+      setSuccess(
+        results.length > 1
+          ? `Found ${results.length} items${took}.`
+          : `Found 1 item${took}.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof DOMException && err.name === "AbortError"
+          ? "Instagram took too long to respond. Try again with a public post or Reel."
+          : "Couldn't reach the server. Check your connection and try again."
+      );
+    } finally {
+      window.clearTimeout(timeout);
+      setLoading(false);
+    }
+  }
+
+  async function handlePaste() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) setUrl(text.trim());
+    } catch {
+      // Clipboard permission denied; the user can paste manually.
+    }
+  }
+
+  function handleClear() {
+    setUrl("");
+    setMedia([]);
+    setError("");
+    setSuccess("");
+  }
+
+  async function downloadAll() {
+    setZipping(true);
+    setError("");
+    try {
+      if (media.length > ZIP_LIMIT) {
+        throw new Error("This carousel is too large for one ZIP. Download the items individually.");
+      }
+      const zip = new JSZip();
+      for (let index = 0; index < media.length; index++) {
+        const item = media[index];
+        const mediaUrl = mediaUrlOf(item);
+        if (!mediaUrl) continue;
+        const { blob, filename } = await fetchFile(
+          buildDownloadEndpoint(mediaUrl, index, item.source_url),
+          item.filename || `reelkit-${index + 1}.${item.type === "video" ? "mp4" : "jpg"}`
+        );
+        zip.file(filename, blob);
+      }
+      const archive = await zip.generateAsync({
+        type: "blob",
+        compression: "DEFLATE",
+        compressionOptions: { level: 6 },
+      });
+      saveBlob(archive, "reelkit-media.zip");
+      setSuccess("ZIP saved to your device.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't create the ZIP.");
+    } finally {
+      setZipping(false);
+    }
+  }
+
+  const caption = media.find((item) => item.caption)?.caption;
+
+  return (
+    <div className="w-full">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!loading) handleFetch();
+        }}
+        className="rounded-2xl border border-line bg-paper p-2 shadow-sm"
+      >
+        <label htmlFor="ig-url" className="sr-only">
+          Instagram link
+        </label>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <input
+              id="ig-url"
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+              placeholder="https://www.instagram.com/reel/…"
+              disabled={loading}
+              className="h-14 w-full rounded-xl bg-transparent px-4 pr-20 text-base text-ink placeholder:text-muted/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            />
+            <button
+              type="button"
+              onClick={url ? handleClear : handlePaste}
+              disabled={loading}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-3 py-2 text-sm font-medium text-accent hover:bg-accent/10 focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {url ? "Clear" : "Paste"}
+            </button>
+          </div>
+          <button type="submit" disabled={loading} className="btn-primary h-14 px-8 text-base sm:min-w-36">
+            {loading ? "Fetching…" : "Fetch media"}
+          </button>
+        </div>
+      </form>
+
+      <div aria-live="polite" className="mt-4 min-h-6">
+        {loading && (
+          <div>
+            <p className="text-sm text-muted">{STAGES[stage]}</p>
+            <div className="mt-2 h-1 overflow-hidden rounded-full bg-line">
+              <div className="h-full w-1/3 animate-[slide_1.2s_ease-in-out_infinite] rounded-full bg-accent" />
+            </div>
+          </div>
+        )}
+        {!loading && error && (
+          <p role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
+            {error}
+            <button
+              type="button"
+              onClick={onUseSource}
+              className="ml-2 font-semibold underline underline-offset-2"
+            >
+              Try pasting the page source instead
+            </button>
+          </p>
+        )}
+        {!loading && !error && success && (
+          <p role="status" className="text-sm text-ok">
+            {success}
+          </p>
+        )}
+      </div>
+
+      {media.length > 0 && !loading && (
+        <section className="mt-6" aria-label="Results">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-2xl text-ink">
+              {media.length > 1 ? `${media.length} items` : "Your media"}
+            </h2>
+            {media.length > 1 && (
+              <button type="button" onClick={downloadAll} disabled={zipping} className="btn-secondary">
+                {zipping ? "Building ZIP…" : `Download all (${media.length}) as ZIP`}
+              </button>
+            )}
+          </div>
+
+          {caption && (
+            <p className="mt-3 max-w-prose whitespace-pre-wrap text-sm leading-6 text-muted">{caption}</p>
+          )}
+
+          <div className="mt-5 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {media.map((item, index) => (
+              <MediaCard
+                key={`${mediaUrlOf(item) || "media"}-${index}`}
+                item={item}
+                index={index}
+                total={media.length}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

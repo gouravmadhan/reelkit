@@ -38,11 +38,11 @@ export default function SourceExtractor({
   const stemOf = (item: { user?: string; id?: string }) =>
     fileStem({ username: item.user || result?.user, code: result?.code, id: item.id }, "story");
 
-  function extract() {
+  function extract(input = source) {
     setError("");
     setNote("");
     setChoice({});
-    const parsed = parseMedia(source, shortcodeOf(link));
+    const parsed = parseMedia(input, shortcodeOf(link));
     setResult(parsed);
     if (!parsed.items.length) {
       setError("No media found. Paste the complete page source (Ctrl+A, then Ctrl+C on the view-source tab).");
@@ -217,12 +217,19 @@ export default function SourceExtractor({
           id="src-text"
           value={source}
           onChange={(e) => setSource(e.target.value)}
+          onPaste={(e) => {
+            const pasted = e.clipboardData.getData("text/plain");
+            if (pasted.trim()) {
+              setSource(pasted);
+              extract(pasted);
+            }
+          }}
           placeholder="<!DOCTYPE html><html …"
           spellCheck={false}
           className="mt-3 h-40 w-full resize-y rounded-xl border border-line bg-canvas p-3 font-mono text-xs text-ink placeholder:text-muted/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         />
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button type="button" onClick={extract} disabled={!source.trim()} className="btn-primary px-6">
+          <button type="button" onClick={() => extract()} disabled={!source.trim()} className="btn-primary px-6">
             Extract media
           </button>
           {source && (

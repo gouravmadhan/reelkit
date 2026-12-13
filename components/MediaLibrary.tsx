@@ -491,8 +491,8 @@ export default function MediaLibrary() {
       )}
 
       <div className="flex flex-col gap-3 rounded-2xl border border-line bg-paper p-3 sm:p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="relative min-w-0 flex-1">
             <label htmlFor="library-search" className="sr-only">
               Search stored media
             </label>
@@ -506,7 +506,7 @@ export default function MediaLibrary() {
             />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <input
               ref={uploadInputRef}
               type="file"
@@ -521,36 +521,39 @@ export default function MediaLibrary() {
               type="button"
               onClick={() => uploadInputRef.current?.click()}
               disabled={loading || !configured || !r2Configured || mediaActionInProgress}
-              className="btn-secondary h-11 shrink-0 text-sm disabled:opacity-50"
+              className="btn-primary h-11 w-full text-sm disabled:opacity-50 sm:w-auto"
             >
               {uploadingFiles ? "Uploading…" : "Upload photos/videos"}
             </button>
-            <label className="flex items-center gap-2 text-xs text-muted sm:text-sm">
-              Sort
-              <select
-                value={sort}
-                onChange={(e) => {
-                  setError("");
-                  setLoading(true);
-                  setPage(1);
-                  setSort(e.target.value as SortOption);
-                }}
-                className="h-11 rounded-xl border border-line bg-canvas px-3 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <option value="newest">Newest first</option>
-                <option value="oldest">Oldest first</option>
-                <option value="largest">Largest size</option>
-              </select>
-            </label>
 
-            <button
-              type="button"
-              onClick={triggerReload}
-              disabled={loading}
-              className="btn-secondary h-11 shrink-0 text-sm"
-            >
-              {loading ? "Refreshing…" : "Refresh"}
-            </button>
+            <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+              <label className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted sm:flex-none sm:text-sm">
+                Sort
+                <select
+                  value={sort}
+                  onChange={(e) => {
+                    setError("");
+                    setLoading(true);
+                    setPage(1);
+                    setSort(e.target.value as SortOption);
+                  }}
+                  className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-3 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:flex-none"
+                >
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="largest">Largest size</option>
+                </select>
+              </label>
+
+              <button
+                type="button"
+                onClick={triggerReload}
+                disabled={loading}
+                className="btn-secondary h-11 shrink-0 text-sm"
+              >
+                {loading ? "Refreshing…" : "Refresh"}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -592,13 +595,13 @@ export default function MediaLibrary() {
           })}
 
           {(items.length > 0 || selectedItems.length > 0) && !loading && (
-            <div className="ml-auto flex flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-nowrap items-center gap-2 sm:ml-auto">
               {items.length > 0 && (
                 <button
                   type="button"
                   onClick={togglePageSelection}
                   disabled={mediaActionInProgress}
-                  className="inline-flex min-h-9 items-center rounded-xl border border-line px-3.5 py-1.5 text-xs font-medium text-ink hover:border-ink disabled:opacity-50 sm:text-sm"
+                  className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl border border-line px-3.5 py-1.5 text-xs font-medium text-ink hover:border-ink disabled:opacity-50 sm:text-sm"
                 >
                   {items.every((item) =>
                     selectedItems.some((selected) => selected.id === item.id)
@@ -607,50 +610,51 @@ export default function MediaLibrary() {
                     : "Select page"}
                 </button>
               )}
-              {configured && r2Configured && selectedItems.length > 0 && (
-                <>
-                  <span className="px-1 text-xs text-muted sm:text-sm">
-                    {selectedItems.length} selected
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadSelected()}
-                    disabled={mediaActionInProgress || selectedItems.length > 20}
-                    className="inline-flex min-h-9 items-center rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-accent/20 disabled:opacity-50 sm:text-sm"
-                  >
-                    {downloadingSelected ? "Creating ZIP…" : "Download selected"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteSelected((prev) => !prev)}
-                    disabled={mediaActionInProgress || selectedItems.length > 100}
-                    className="inline-flex min-h-9 items-center rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger/20 disabled:opacity-50 sm:text-sm"
-                  >
-                    {deletingSelected ? "Deleting…" : "Delete selected"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedItems([]);
-                      setConfirmDeleteSelected(false);
-                    }}
-                    disabled={mediaActionInProgress}
-                    className="inline-flex min-h-9 items-center rounded-xl border border-line px-3.5 py-1.5 text-xs font-medium text-muted hover:text-ink disabled:opacity-50 sm:text-sm"
-                  >
-                    Clear selection
-                  </button>
-                </>
-              )}
               {configured && r2Configured && total > 0 && (
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteAll((prev) => !prev)}
                   disabled={mediaActionInProgress}
-                  className="inline-flex min-h-9 items-center rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/20 disabled:opacity-50 sm:text-sm"
+                  className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/20 disabled:opacity-50 sm:text-sm"
                 >
                   Delete all{typeFilter !== "all" ? ` ${scopeLabel}` : ""} ({total})
                 </button>
               )}
+            </div>
+          )}
+
+          {configured && r2Configured && selectedItems.length > 0 && !loading && (
+            <div className="flex w-full flex-wrap items-center gap-2">
+              <span className="shrink-0 px-1 text-xs text-muted sm:text-sm">
+                {selectedItems.length} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleDownloadSelected()}
+                disabled={mediaActionInProgress || selectedItems.length > 20}
+                className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-accent/20 disabled:opacity-50 sm:text-sm"
+              >
+                {downloadingSelected ? "Creating ZIP…" : "Download selected"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteSelected((prev) => !prev)}
+                disabled={mediaActionInProgress || selectedItems.length > 100}
+                className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger/20 disabled:opacity-50 sm:text-sm"
+              >
+                {deletingSelected ? "Deleting…" : "Delete selected"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedItems([]);
+                  setConfirmDeleteSelected(false);
+                }}
+                disabled={mediaActionInProgress}
+                className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl border border-line px-3.5 py-1.5 text-xs font-medium text-muted hover:text-ink disabled:opacity-50 sm:text-sm"
+              >
+                Clear selection
+              </button>
             </div>
           )}
         </div>

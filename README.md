@@ -12,7 +12,7 @@ A web app for extracting and saving photos, videos, Reels, stories, thumbnails a
 - Download individual photos, videos, Reels, and thumbnails, or download carousels as a ZIP
 - **Upload directly to Cloudflare R2:** independent **Upload Image to R2**, **Upload Video to R2**, and **Upload Thumbnail to R2** actions stream original media directly from Instagram CDN to R2 without downloading files to your device
 - **Duplicate detection:** automatically detects media already stored in R2 and prevents redundant uploads
-- **Media Library (`/library`):** browse, preview, search, filter (`All`, `Images`, `Videos`, `Thumbnails`), sort, download directly from R2, or delete items from both R2 and MongoDB
+- **Media Library (`/library`):** upload multiple photos and videos from your device, browse, preview, search, filter (`All`, `Images`, `Videos`, `Thumbnails`), sort, download directly from R2, or delete items from both R2 and MongoDB
 - Loading, error and success feedback; responsive across desktop, tablet and mobile
 
 ## Tech stack
@@ -35,6 +35,7 @@ app/
   api/download/file/route.ts     GET: streams a media file as a download
   api/media/route.ts             GET: lists, searches, and filters stored media
   api/media/upload/route.ts      POST: validates & streams media directly to R2 + saves metadata
+  api/media/upload-file/route.ts POST: streams direct photo/video uploads to R2 + saves metadata
   api/media/check/route.ts       POST: checks which extracted items are already in R2
   api/media/[id]/route.ts        DELETE: deletes media from R2 and MongoDB
   api/media/[id]/file/route.ts   GET: redirects to presigned/public R2 URL for preview/download

@@ -89,9 +89,9 @@ export function buildR2ObjectKey(
   const now = new Date();
   const year = now.getUTCFullYear();
   const month = String(now.getUTCMonth() + 1).padStart(2, "0");
-  const shortHash = canonicalKey.slice(0, 12);
+  const canonicalSuffix = canonicalKey;
   const safeName = filename.replace(/[^A-Za-z0-9._-]+/g, "_");
-  return `reelkit/${mediaType}/${year}/${month}/${shortHash}-${safeName}`;
+  return `reelkit/${mediaType}/${year}/${month}/${canonicalSuffix}-${safeName}`;
 }
 
 export function buildR2ReferenceUrl(key: string): string {

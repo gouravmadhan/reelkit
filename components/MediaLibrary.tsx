@@ -3,7 +3,7 @@
 import JSZip from "jszip";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { saveBlob } from "@/lib/media";
 import {
   formatBytes,
@@ -17,9 +17,34 @@ type TypeFilter = "all" | StoredMediaType;
 type SortOption = "newest" | "oldest" | "largest";
 
 const PAGE_SIZE = 24;
+const VIDEO_EXTENSIONS = new Set(["avi", "m4v", "mov", "mp4", "webm"]);
+const IMAGE_EXTENSIONS = new Set([
+  "avif",
+  "bmp",
+  "gif",
+  "heic",
+  "heif",
+  "jpg",
+  "jpeg",
+  "png",
+  "tif",
+  "tiff",
+  "webp",
+]);
+
+function getFileMediaType(file: File): "image" | "video" | null {
+  if (file.type.startsWith("image/")) return "image";
+  if (file.type.startsWith("video/")) return "video";
+
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  if (extension && VIDEO_EXTENSIONS.has(extension)) return "video";
+  if (extension && IMAGE_EXTENSIONS.has(extension)) return "image";
+  return null;
+}
 
 export default function MediaLibrary() {
   const router = useRouter();
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<StoredMediaRecord[]>([]);
   const [counts, setCounts] = useState({ all: 0, image: 0, video: 0, thumbnail: 0 });
   const [total, setTotal] = useState(0);
@@ -43,6 +68,8 @@ export default function MediaLibrary() {
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [deletingAll, setDeletingAll] = useState(false);
   const [previewItem, setPreviewItem] = useState<StoredMediaRecord | null>(null);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState("");
 
   // Debounce search input slightly to avoid redundant API requests while typing.
   useEffect(() => {
@@ -156,6 +183,90 @@ export default function MediaLibrary() {
       setError(err instanceof Error ? err.message : "Failed to delete media.");
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function handleUploadFiles(files: FileList | null, input: HTMLInputElement) {
+    const selectedFiles = Array.from(files || []);
+    input.value = "";
+    if (!selectedFiles.length) return;
+
+    setUploadingFiles(true);
+    setUploadProgress("");
+    setError("");
+    setStatusNote("");
+    let uploadedCount = 0;
+    const failures: string[] = [];
+
+    try {
+      for (const [index, file] of selectedFiles.entries()) {
+        const mediaType = getFileMediaType(file);
+        if (!mediaType) {
+          failures.push(`${file.name}: unsupported file type.`);
+          continue;
+        }
+
+        setUploadProgress(`Uploading ${index + 1} of ${selectedFiles.length}: ${file.name}`);
+        try {
+          const response = await fetch(
+            `/api/media/upload-file?filename=${encodeURIComponent(file.name)}`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": file.type || "application/octet-stream",
+                "X-Media-Type": mediaType,
+              },
+              body: file,
+              cache: "no-store",
+            }
+          );
+          if (response.status === 401) {
+            router.replace("/login?next=/library");
+            router.refresh();
+            return;
+          }
+
+          const data = (await response.json().catch(() => null)) as {
+            success?: boolean;
+            error?: string;
+          } | null;
+          if (!response.ok || !data?.success) {
+            throw new Error(data?.error || "Upload failed.");
+          }
+          uploadedCount += 1;
+        } catch (uploadError) {
+          failures.push(
+            `${file.name}: ${
+              uploadError instanceof Error ? uploadError.message : "Upload failed."
+            }`
+          );
+        }
+      }
+
+      if (uploadedCount > 0) {
+        setTypeFilter("all");
+        setSearchInput("");
+        setSearchQuery("");
+        setPage(1);
+        triggerReload();
+        setStatusNote(
+          `Uploaded ${uploadedCount} file${uploadedCount === 1 ? "" : "s"} to your Media Library.`
+        );
+      }
+      if (failures.length > 0) {
+        const shownFailures = failures.slice(0, 5);
+        const remainingCount = failures.length - shownFailures.length;
+        setError(
+          [
+            ...(uploadedCount > 0 ? ["Some files could not be uploaded:"] : []),
+            ...shownFailures,
+            ...(remainingCount > 0 ? [`And ${remainingCount} more upload error(s).`] : []),
+          ].join("\n")
+        );
+      }
+    } finally {
+      setUploadingFiles(false);
+      setUploadProgress("");
     }
   }
 
@@ -354,7 +465,11 @@ export default function MediaLibrary() {
     { id: "thumbnail", label: "Thumbnails", count: counts.thumbnail },
   ];
   const mediaActionInProgress =
-    downloadingSelected || deletingSelected || deletingAll || deletingId !== null;
+    uploadingFiles ||
+    downloadingSelected ||
+    deletingSelected ||
+    deletingAll ||
+    deletingId !== null;
 
   return (
     <div className="w-full">
@@ -392,6 +507,24 @@ export default function MediaLibrary() {
           </div>
 
           <div className="flex items-center gap-2">
+            <input
+              ref={uploadInputRef}
+              type="file"
+              multiple
+              accept="image/*,video/*"
+              className="hidden"
+              onChange={(event) =>
+                void handleUploadFiles(event.currentTarget.files, event.currentTarget)
+              }
+            />
+            <button
+              type="button"
+              onClick={() => uploadInputRef.current?.click()}
+              disabled={loading || !configured || !r2Configured || mediaActionInProgress}
+              className="btn-secondary h-11 shrink-0 text-sm disabled:opacity-50"
+            >
+              {uploadingFiles ? "Uploading…" : "Upload photos/videos"}
+            </button>
             <label className="flex items-center gap-2 text-xs text-muted sm:text-sm">
               Sort
               <select
@@ -420,6 +553,12 @@ export default function MediaLibrary() {
             </button>
           </div>
         </div>
+
+        {uploadProgress && (
+          <p role="status" className="text-sm text-muted">
+            {uploadProgress}
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           {filterTabs.map((tab) => {
@@ -594,7 +733,7 @@ export default function MediaLibrary() {
 
       <div aria-live="polite" className="mt-4 min-h-6">
         {error && (
-          <p role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
+          <p role="alert" className="whitespace-pre-line rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
             {error}
           </p>
         )}
@@ -624,7 +763,7 @@ export default function MediaLibrary() {
           <p className="mx-auto mt-2 max-w-md text-sm text-muted">
             {searchQuery || typeFilter !== "all"
               ? "Try clearing your search or switching the media type filter."
-              : "Extract any Instagram photo, video, Reel, or story and click Upload to R2 to store it permanently here."}
+              : "Upload photos and videos from your device, or extract Instagram media and upload it to store it permanently here."}
           </p>
           <div className="mt-5 flex justify-center gap-3">
             {(searchQuery || typeFilter !== "all") && (

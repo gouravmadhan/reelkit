@@ -5,7 +5,7 @@ import MediaLibrary from "@/components/MediaLibrary";
 export const metadata: Metadata = {
   title: "Media Library — Reelkit",
   description:
-    "Browse, preview, search, download, and manage media permanently stored in Cloudflare R2.",
+    "Upload, browse, preview, search, download, and manage photos and videos stored in Cloudflare R2.",
 };
 
 export default function LibraryPage() {
@@ -18,7 +18,7 @@ export default function LibraryPage() {
           Media Library
         </h1>
         <p className="mt-3 max-w-2xl text-base text-muted sm:text-lg">
-          Access, preview, and download Instagram photos, videos, and thumbnails stored permanently in Cloudflare R2.
+          Upload photos and videos from your device, or access Instagram media stored permanently in Cloudflare R2.
         </p>
 
         <div className="mt-6">

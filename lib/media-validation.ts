@@ -76,7 +76,21 @@ export function sniffMediaHeader(
   if (bytes.length > 11 && at(bytes, 4, "ftyp")) {
     const brand = String.fromCharCode(...bytes.slice(8, 12));
     if (brand === "qt  ") return { mime: "video/quicktime", ext: "mov", kind: "video" };
+    if (brand === "avif" || brand === "avis") {
+      return { mime: "image/avif", ext: "avif", kind: "image" };
+    }
+    if (["heic", "heix", "hevc", "hevx"].includes(brand)) {
+      return { mime: "image/heic", ext: "heic", kind: "image" };
+    }
+    if (brand === "mif1" || brand === "msf1") {
+      return { mime: "image/heif", ext: "heif", kind: "image" };
+    }
     return { mime: "video/mp4", ext: "mp4", kind: "video" };
+  }
+
+  // AVI
+  if (bytes.length > 11 && at(bytes, 0, "RIFF") && at(bytes, 8, "AVI ")) {
+    return { mime: "video/x-msvideo", ext: "avi", kind: "video" };
   }
 
   // WebM / Matroska EBML header
@@ -99,6 +113,19 @@ export function sniffMediaHeader(
     return { mime: "image/webp", ext: "webp", kind: "image" };
   }
 
+  // BMP
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return { mime: "image/bmp", ext: "bmp", kind: "image" };
+  }
+
+  // TIFF
+  if (
+    (bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
+    (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a)
+  ) {
+    return { mime: "image/tiff", ext: "tif", kind: "image" };
+  }
+
   // GIF
   if (bytes.length >= 6 && (at(bytes, 0, "GIF87a") || at(bytes, 0, "GIF89a"))) {
     return { mime: "image/gif", ext: "gif", kind: "image" };
@@ -116,10 +143,16 @@ export function getExtensionFromMimeOrUrl(
   if (type.includes("video/mp4")) return "mp4";
   if (type.includes("video/webm")) return "webm";
   if (type.includes("video/quicktime")) return "mov";
+  if (type.includes("video/x-msvideo")) return "avi";
   if (type.includes("image/jpeg") || type.includes("image/jpg")) return "jpg";
   if (type.includes("image/png")) return "png";
   if (type.includes("image/webp")) return "webp";
   if (type.includes("image/gif")) return "gif";
+  if (type.includes("image/avif")) return "avif";
+  if (type.includes("image/heic")) return "heic";
+  if (type.includes("image/heif")) return "heif";
+  if (type.includes("image/bmp")) return "bmp";
+  if (type.includes("image/tiff")) return "tif";
 
   try {
     const pathname = new URL(url).pathname;

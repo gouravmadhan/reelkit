@@ -167,6 +167,30 @@ export async function createPresignedR2Url(
   });
 }
 
+export async function getR2ObjectStream(
+  key: string
+): Promise<{ body: ReadableStream<Uint8Array>; contentLength?: number }> {
+  const cfg = requireR2Config();
+  const client = getR2Client(cfg);
+  const response = await client.send(
+    new GetObjectCommand({
+      Bucket: cfg.bucketName,
+      Key: key,
+    })
+  );
+
+  if (!response.Body) {
+    throw new Error("Cloudflare R2 returned an empty media object.");
+  }
+
+  return {
+    body: response.Body.transformToWebStream(),
+    ...(response.ContentLength !== undefined
+      ? { contentLength: response.ContentLength }
+      : {}),
+  };
+}
+
 export async function deleteObjectFromR2(key: string): Promise<void> {
   const cfg = requireR2Config();
   const client = getR2Client(cfg);

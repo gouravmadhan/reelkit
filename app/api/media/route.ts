@@ -1,4 +1,5 @@
 import type { Filter, Sort } from "mongodb";
+import { ObjectId } from "mongodb";
 import { NextResponse } from "next/server";
 import { serializeMediaDocument } from "@/lib/media-serializer";
 import type { StoredMediaType } from "@/lib/media-types";
@@ -150,16 +151,35 @@ export async function DELETE(request: Request) {
     }
 
     const { searchParams } = new URL(request.url);
-    const { fullFilter } = buildFilters(searchParams);
+    const rawIds = searchParams.get("ids");
+    let deleteFilter: Filter<MediaDocument>;
+    if (rawIds !== null) {
+      const ids = rawIds.split(",");
+      if (
+        ids.length === 0 ||
+        ids.length > 100 ||
+        ids.some((id) => !/^[a-f\d]{24}$/i.test(id))
+      ) {
+        return NextResponse.json(
+          { error: "Select between 1 and 100 valid media items." },
+          { status: 400 }
+        );
+      }
+      deleteFilter = {
+        _id: { $in: [...new Set(ids)].map((id) => new ObjectId(id)) },
+      };
+    } else {
+      deleteFilter = buildFilters(searchParams).fullFilter;
+    }
 
     const collection = await getMediaCollection();
     const docs = await collection
-      .find(fullFilter, { projection: { _id: 1, r2Key: 1 } })
+      .find(deleteFilter, { projection: { _id: 1, r2Key: 1 } })
       .toArray();
 
     if (!docs.length) {
       return NextResponse.json(
-        { success: true, deletedCount: 0, failedCount: 0 },
+        { success: true, deletedCount: 0, failedCount: 0, deletedIds: [] },
         { status: 200, headers: { "Cache-Control": "no-store" } }
       );
     }
@@ -192,6 +212,7 @@ export async function DELETE(request: Request) {
         success: true,
         deletedCount,
         failedCount: failedKeys.length,
+        deletedIds: idsToDelete.map((id) => id.toHexString()),
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );

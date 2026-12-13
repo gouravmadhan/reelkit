@@ -1,8 +1,10 @@
 "use client";
 
+import JSZip from "jszip";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { saveBlob } from "@/lib/media";
 import {
   formatBytes,
   mediaTypeLabel,
@@ -32,6 +34,10 @@ export default function MediaLibrary() {
   const [configured, setConfigured] = useState(true);
   const [r2Configured, setR2Configured] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [selectedItems, setSelectedItems] = useState<StoredMediaRecord[]>([]);
+  const [downloadingSelected, setDownloadingSelected] = useState(false);
+  const [deletingSelected, setDeletingSelected] = useState(false);
+  const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
@@ -142,6 +148,7 @@ export default function MediaLibrary() {
       }
 
       setConfirmDeleteId(null);
+      setSelectedItems((prev) => prev.filter((selected) => selected.id !== item.id));
       if (previewItem?.id === item.id) setPreviewItem(null);
       setStatusNote(`Deleted "${item.originalFilename}" from Cloudflare R2 and MongoDB.`);
       triggerReload();
@@ -149,6 +156,131 @@ export default function MediaLibrary() {
       setError(err instanceof Error ? err.message : "Failed to delete media.");
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  function toggleSelectedItem(item: StoredMediaRecord) {
+    setSelectedItems((prev) =>
+      prev.some((selected) => selected.id === item.id)
+        ? prev.filter((selected) => selected.id !== item.id)
+        : [...prev, item]
+    );
+  }
+
+  function togglePageSelection() {
+    const pageIds = new Set(items.map((item) => item.id));
+    setSelectedItems((prev) =>
+      items.every((item) => prev.some((selected) => selected.id === item.id))
+        ? prev.filter((item) => !pageIds.has(item.id))
+        : [
+            ...prev,
+            ...items.filter(
+              (item) => !prev.some((selected) => selected.id === item.id)
+            ),
+          ]
+    );
+  }
+
+  async function handleDownloadSelected() {
+    if (!selectedItems.length || selectedItems.length > 20) return;
+
+    setDownloadingSelected(true);
+    setError("");
+    setStatusNote("");
+    try {
+      const zip = new JSZip();
+      const usedNames = new Set<string>();
+
+      for (const item of selectedItems) {
+        const response = await fetch(`${item.downloadUrl}&proxy=1`, {
+          cache: "no-store",
+        });
+        if (response.status === 401) {
+          router.replace("/login?next=/library");
+          router.refresh();
+          return;
+        }
+        if (!response.ok) {
+          const data = (await response.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          throw new Error(data?.error || `Failed to download "${item.originalFilename}".`);
+        }
+
+        const blob = await response.blob();
+        if (!blob.size) {
+          throw new Error(`"${item.originalFilename}" downloaded as an empty file.`);
+        }
+
+        const dot = item.originalFilename.lastIndexOf(".");
+        const base = dot > 0 ? item.originalFilename.slice(0, dot) : item.originalFilename;
+        const extension = dot > 0 ? item.originalFilename.slice(dot) : "";
+        let filename = item.originalFilename;
+        let suffix = 1;
+        while (usedNames.has(filename.toLowerCase())) {
+          filename = `${base} (${suffix})${extension}`;
+          suffix += 1;
+        }
+        usedNames.add(filename.toLowerCase());
+        zip.file(filename, blob, { compression: "STORE" });
+      }
+
+      const archive = await zip.generateAsync({
+        type: "blob",
+        compression: "STORE",
+      });
+      saveBlob(archive, "reelkit-media.zip");
+      setStatusNote(`Downloaded ${selectedItems.length} selected item${selectedItems.length === 1 ? "" : "s"} as a ZIP.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create a ZIP of selected media.");
+    } finally {
+      setDownloadingSelected(false);
+    }
+  }
+
+  async function handleDeleteSelected() {
+    if (!selectedItems.length || selectedItems.length > 100) return;
+
+    setDeletingSelected(true);
+    setError("");
+    setStatusNote("");
+    try {
+      const ids = selectedItems.map((item) => item.id).join(",");
+      const response = await fetch(`/api/media?ids=${encodeURIComponent(ids)}`, {
+        method: "DELETE",
+        cache: "no-store",
+      });
+      if (response.status === 401) {
+        router.replace("/login?next=/library");
+        router.refresh();
+        return;
+      }
+
+      const data = (await response.json().catch(() => null)) as {
+        success?: boolean;
+        deletedCount?: number;
+        failedCount?: number;
+        deletedIds?: string[];
+        error?: string;
+      } | null;
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || "Failed to delete selected media.");
+      }
+
+      const deletedIds = new Set(data.deletedIds || []);
+      setSelectedItems((prev) => prev.filter((item) => !deletedIds.has(item.id)));
+      if (previewItem && deletedIds.has(previewItem.id)) setPreviewItem(null);
+      setConfirmDeleteSelected(false);
+      setStatusNote(
+        data.failedCount
+          ? `Deleted ${data.deletedCount ?? 0} item${data.deletedCount === 1 ? "" : "s"}; ${data.failedCount} could not be deleted from R2.`
+          : `Deleted ${data.deletedCount ?? 0} selected item${data.deletedCount === 1 ? "" : "s"} from Cloudflare R2 and MongoDB.`
+      );
+      triggerReload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete selected media.");
+    } finally {
+      setDeletingSelected(false);
     }
   }
 
@@ -173,6 +305,7 @@ export default function MediaLibrary() {
         success?: boolean;
         deletedCount?: number;
         failedCount?: number;
+        deletedIds?: string[];
         error?: string;
       } | null;
 
@@ -182,7 +315,10 @@ export default function MediaLibrary() {
 
       setConfirmDeleteAll(false);
       setConfirmDeleteId(null);
-      setPreviewItem(null);
+      setConfirmDeleteSelected(false);
+      const deletedIds = new Set(data.deletedIds || []);
+      setSelectedItems((prev) => prev.filter((item) => !deletedIds.has(item.id)));
+      if (previewItem && deletedIds.has(previewItem.id)) setPreviewItem(null);
       setPage(1);
 
       const count = data.deletedCount ?? 0;
@@ -217,6 +353,8 @@ export default function MediaLibrary() {
     { id: "video", label: "Videos", count: counts.video },
     { id: "thumbnail", label: "Thumbnails", count: counts.thumbnail },
   ];
+  const mediaActionInProgress =
+    downloadingSelected || deletingSelected || deletingAll || deletingId !== null;
 
   return (
     <div className="w-full">
@@ -314,17 +452,110 @@ export default function MediaLibrary() {
             );
           })}
 
-          {configured && r2Configured && total > 0 && !loading && (
-            <button
-              type="button"
-              onClick={() => setConfirmDeleteAll((prev) => !prev)}
-              disabled={deletingAll || deletingId !== null}
-              className="ml-auto inline-flex min-h-9 items-center rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/20 disabled:opacity-50 sm:text-sm"
-            >
-              Delete all{typeFilter !== "all" ? ` ${scopeLabel}` : ""} ({total})
-            </button>
+          {(items.length > 0 || selectedItems.length > 0) && !loading && (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={togglePageSelection}
+                  disabled={mediaActionInProgress}
+                  className="inline-flex min-h-9 items-center rounded-xl border border-line px-3.5 py-1.5 text-xs font-medium text-ink hover:border-ink disabled:opacity-50 sm:text-sm"
+                >
+                  {items.every((item) =>
+                    selectedItems.some((selected) => selected.id === item.id)
+                  )
+                    ? "Deselect page"
+                    : "Select page"}
+                </button>
+              )}
+              {configured && r2Configured && selectedItems.length > 0 && (
+                <>
+                  <span className="px-1 text-xs text-muted sm:text-sm">
+                    {selectedItems.length} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadSelected()}
+                    disabled={mediaActionInProgress || selectedItems.length > 20}
+                    className="inline-flex min-h-9 items-center rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-accent/20 disabled:opacity-50 sm:text-sm"
+                  >
+                    {downloadingSelected ? "Creating ZIP…" : "Download selected"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteSelected((prev) => !prev)}
+                    disabled={mediaActionInProgress || selectedItems.length > 100}
+                    className="inline-flex min-h-9 items-center rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger/20 disabled:opacity-50 sm:text-sm"
+                  >
+                    {deletingSelected ? "Deleting…" : "Delete selected"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedItems([]);
+                      setConfirmDeleteSelected(false);
+                    }}
+                    disabled={mediaActionInProgress}
+                    className="inline-flex min-h-9 items-center rounded-xl border border-line px-3.5 py-1.5 text-xs font-medium text-muted hover:text-ink disabled:opacity-50 sm:text-sm"
+                  >
+                    Clear selection
+                  </button>
+                </>
+              )}
+              {configured && r2Configured && total > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteAll((prev) => !prev)}
+                  disabled={mediaActionInProgress}
+                  className="inline-flex min-h-9 items-center rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/20 disabled:opacity-50 sm:text-sm"
+                >
+                  Delete all{typeFilter !== "all" ? ` ${scopeLabel}` : ""} ({total})
+                </button>
+              )}
+            </div>
           )}
         </div>
+
+        {selectedItems.length > 20 && (
+          <p className="text-xs text-muted">
+            Bulk downloads support up to 20 files. Remove some files from your selection to continue.
+          </p>
+        )}
+        {selectedItems.length > 100 && (
+          <p className="text-xs text-muted">
+            Bulk deletion supports up to 100 files. Remove some files from your selection to continue.
+          </p>
+        )}
+
+        {confirmDeleteSelected && (
+          <div
+            role="alertdialog"
+            aria-label="Confirm delete selected media"
+            className="flex flex-col gap-3 rounded-xl border border-danger/40 bg-danger/10 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <p className="text-sm text-ink">
+              Permanently delete <strong className="text-danger">{selectedItems.length} selected item{selectedItems.length === 1 ? "" : "s"}</strong> from Cloudflare R2 and MongoDB?
+            </p>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={mediaActionInProgress || selectedItems.length > 100}
+                onClick={() => void handleDeleteSelected()}
+                className="rounded-lg bg-danger px-4 py-2 text-xs font-semibold text-canvas hover:opacity-90 disabled:opacity-50 sm:text-sm"
+              >
+                {deletingSelected ? "Deleting…" : "Confirm delete"}
+              </button>
+              <button
+                type="button"
+                disabled={mediaActionInProgress}
+                onClick={() => setConfirmDeleteSelected(false)}
+                className="rounded-lg border border-line bg-paper px-3 py-2 text-xs font-medium text-ink hover:border-ink"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
         {confirmDeleteAll && (
           <div
@@ -342,7 +573,7 @@ export default function MediaLibrary() {
             <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
-                disabled={deletingAll}
+                disabled={mediaActionInProgress}
                 onClick={() => void handleDeleteAll()}
                 className="rounded-lg bg-danger px-4 py-2 text-xs font-semibold text-canvas hover:opacity-90 disabled:opacity-50 sm:text-sm"
               >
@@ -350,7 +581,7 @@ export default function MediaLibrary() {
               </button>
               <button
                 type="button"
-                disabled={deletingAll}
+                disabled={mediaActionInProgress}
                 onClick={() => setConfirmDeleteAll(false)}
                 className="rounded-lg border border-line bg-paper px-3 py-2 text-xs font-medium text-ink hover:border-ink sm:text-sm"
               >
@@ -435,6 +666,14 @@ export default function MediaLibrary() {
                   className="flex h-full flex-col overflow-hidden rounded-xl border border-line bg-paper"
                 >
                   <div className="relative aspect-[4/5] w-full shrink-0 overflow-hidden bg-black/40">
+                    <input
+                      type="checkbox"
+                      checked={selectedItems.some((selected) => selected.id === item.id)}
+                      onChange={() => toggleSelectedItem(item)}
+                      aria-label={`Select ${item.originalFilename}`}
+                      disabled={mediaActionInProgress}
+                      className="absolute left-3 top-14 z-10 h-5 w-5 cursor-pointer accent-accent disabled:cursor-not-allowed"
+                    />
                     {isVideo ? (
                       <video
                         src={item.previewUrl}
@@ -529,7 +768,7 @@ export default function MediaLibrary() {
                           </span>
                           <button
                             type="button"
-                            disabled={isDeleting || deletingAll}
+                            disabled={mediaActionInProgress}
                             onClick={() => void handleDelete(item)}
                             className="rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-canvas hover:opacity-90 disabled:opacity-50"
                           >
@@ -537,7 +776,7 @@ export default function MediaLibrary() {
                           </button>
                           <button
                             type="button"
-                            disabled={isDeleting || deletingAll}
+                            disabled={mediaActionInProgress}
                             onClick={() => setConfirmDeleteId(null)}
                             className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-ink hover:border-ink"
                           >
@@ -548,7 +787,7 @@ export default function MediaLibrary() {
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(item.id)}
-                          disabled={deletingId !== null || deletingAll}
+                          disabled={mediaActionInProgress}
                           className="w-full rounded-lg border border-line/80 px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-danger/60 hover:text-danger"
                         >
                           Delete from R2 &amp; Library

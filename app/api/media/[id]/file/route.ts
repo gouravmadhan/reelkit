@@ -1,7 +1,11 @@
 import { ObjectId } from "mongodb";
 import { NextResponse } from "next/server";
 import { getMediaCollection, isMongoConfigured } from "@/lib/mongodb";
-import { createPresignedR2Url, getR2ConfigStatus } from "@/lib/r2";
+import {
+  createPresignedR2Url,
+  getR2ConfigStatus,
+  getR2ObjectStream,
+} from "@/lib/r2";
 
 export const runtime = "nodejs";
 
@@ -31,6 +35,21 @@ export async function GET(
 
     const url = new URL(request.url);
     const isDownload = url.searchParams.get("download") === "1";
+
+    if (isDownload && url.searchParams.get("proxy") === "1") {
+      const { body, contentLength } = await getR2ObjectStream(doc.r2Key);
+      return new Response(body, {
+        headers: {
+          "Cache-Control": "no-store, private",
+          "Content-Type": doc.mimeType,
+          "Content-Disposition": `attachment; filename="${doc.originalFilename.replace(/["\\\r\n]/g, "_")}"`,
+          "X-Content-Type-Options": "nosniff",
+          ...(contentLength !== undefined
+            ? { "Content-Length": String(contentLength) }
+            : {}),
+        },
+      });
+    }
 
     if (!isDownload && r2Status.hasPublicUrl) {
       return NextResponse.redirect(doc.r2Url, {

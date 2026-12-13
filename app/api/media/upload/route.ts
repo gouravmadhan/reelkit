@@ -336,7 +336,6 @@ export async function POST(request: Request) {
     );
 
     const doc: MediaDocument = {
-      originalUrl: validatedMediaUrl.toString(),
       canonicalKey,
       r2Key,
       r2Url: buildR2ReferenceUrl(r2Key),
@@ -346,7 +345,6 @@ export async function POST(request: Request) {
       mimeType: finalMime,
       fileSize: totalBytes,
       uploadedAt: new Date(),
-      sourceUrl,
       postCode,
       username,
       caption:

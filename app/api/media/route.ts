@@ -28,7 +28,6 @@ function buildFilters(searchParams: URLSearchParams) {
       { caption: regex },
       { mimeType: regex },
       { format: regex },
-      { sourceUrl: regex },
     ];
   }
 

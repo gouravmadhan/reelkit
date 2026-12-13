@@ -26,7 +26,6 @@ export async function serializeMediaDocument(
 
   return {
     id,
-    originalUrl: doc.originalUrl,
     canonicalKey: doc.canonicalKey,
     r2Key: doc.r2Key,
     r2Url: doc.r2Url,
@@ -36,7 +35,6 @@ export async function serializeMediaDocument(
     mimeType: doc.mimeType,
     fileSize: doc.fileSize,
     uploadedAt: doc.uploadedAt.toISOString(),
-    sourceUrl: doc.sourceUrl,
     postCode: doc.postCode,
     username: doc.username,
     caption: doc.caption,

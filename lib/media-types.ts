@@ -2,7 +2,6 @@ export type StoredMediaType = "image" | "video" | "thumbnail";
 
 export interface StoredMediaRecord {
   id: string;
-  originalUrl: string;
   canonicalKey: string;
   r2Key: string;
   r2Url: string;
@@ -12,7 +11,6 @@ export interface StoredMediaRecord {
   mimeType: string;
   fileSize: number;
   uploadedAt: string;
-  sourceUrl: string | null;
   postCode: string | null;
   username: string | null;
   caption: string | null;

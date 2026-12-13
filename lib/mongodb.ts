@@ -3,7 +3,6 @@ import type { StoredMediaType } from "@/lib/media-types";
 
 export interface MediaDocument {
   _id?: ObjectId;
-  originalUrl: string;
   canonicalKey: string;
   r2Key: string;
   r2Url: string;
@@ -13,7 +12,6 @@ export interface MediaDocument {
   mimeType: string;
   fileSize: number;
   uploadedAt: Date;
-  sourceUrl: string | null;
   postCode: string | null;
   username: string | null;
   caption: string | null;
@@ -26,7 +24,7 @@ const COLLECTION_NAME = "media_items";
 
 interface MongoGlobalCache {
   clientPromise?: Promise<MongoClient>;
-  indexesPromise?: Promise<void>;
+  initializationPromise?: Promise<void>;
 }
 
 const globalForMongo = globalThis as unknown as {
@@ -77,20 +75,29 @@ export async function getMediaCollection(): Promise<Collection<MediaDocument>> {
   const collection = db.collection<MediaDocument>(COLLECTION_NAME);
   const cache = getCache();
 
-  if (!cache.indexesPromise) {
-    cache.indexesPromise = Promise.all([
+  if (!cache.initializationPromise) {
+    cache.initializationPromise = Promise.all([
       collection.createIndex({ canonicalKey: 1 }, { unique: true }),
       collection.createIndex({ uploadedAt: -1 }),
       collection.createIndex({ mediaType: 1, uploadedAt: -1 }),
       collection.createIndex({ postCode: 1 }),
+      collection.updateMany(
+        {
+          $or: [
+            { originalUrl: { $exists: true } },
+            { sourceUrl: { $exists: true } },
+          ],
+        },
+        { $unset: { originalUrl: "", sourceUrl: "" } }
+      ),
     ])
       .then(() => undefined)
       .catch((err) => {
-        cache.indexesPromise = undefined;
+        cache.initializationPromise = undefined;
         throw err;
       });
   }
 
-  await cache.indexesPromise;
+  await cache.initializationPromise;
   return collection;
 }

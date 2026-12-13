@@ -481,24 +481,11 @@ export default function MediaLibrary() {
                         {item.width && item.height ? ` · ${item.width} × ${item.height}` : ""}
                       </p>
                       <p className="mt-0.5 text-xs text-muted">Uploaded {uploadedDate}</p>
-                      {(item.username || item.postCode || item.sourceUrl) && (
+                      {(item.username || item.postCode) && (
                         <p className="mt-1 truncate text-xs text-muted">
                           {item.username ? `@${item.username}` : ""}
                           {item.username && item.postCode ? " · " : ""}
                           {item.postCode ? `Post ${item.postCode}` : ""}
-                          {item.sourceUrl && (
-                            <>
-                              {(item.username || item.postCode) ? " · " : ""}
-                              <a
-                                href={item.sourceUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-accent underline underline-offset-2 hover:text-accent-strong"
-                              >
-                                Source post
-                              </a>
-                            </>
-                          )}
                         </p>
                       )}
                       {item.caption && (

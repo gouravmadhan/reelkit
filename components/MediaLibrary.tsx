@@ -16,7 +16,7 @@ import {
 type TypeFilter = "all" | StoredMediaType;
 type SortOption = "newest" | "oldest" | "largest";
 
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 20;
 const VIDEO_EXTENSIONS = new Set(["avi", "m4v", "mov", "mp4", "webm"]);
 const IMAGE_EXTENSIONS = new Set([
   "avif",

@@ -1,3 +1,5 @@
+import { resolveInstagramDirect } from "./direct";
+
 export interface ResilientMediaItem {
   url?: string;
   download_url?: string;
@@ -9,6 +11,22 @@ export interface ResilientMediaItem {
   width?: number;
   height?: number;
   filesize_bytes?: number;
+}
+
+export interface StrategyAttemptDebug {
+  strategy: string;
+  status: "ok" | "error";
+  mediaCount?: number;
+  source?: "structured" | "opengraph";
+  dimensions?: Array<string>;
+  error?: string;
+}
+
+export interface ResilientResolutionResult {
+  media: ResilientMediaItem[];
+  strategy: string;
+  source: "structured" | "opengraph";
+  attempts: StrategyAttemptDebug[];
 }
 
 const MAX_MEDIA_ITEMS = 50;
@@ -194,25 +212,80 @@ function bestImage(entries: unknown): { url: string; width?: number; height?: nu
   if (!Array.isArray(entries)) return null;
   const valid = entries
     .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-    .map((entry) => ({
-      url: typeof entry.url === "string" ? decode(entry.url) : "",
-      width: typeof entry.width === "number" ? entry.width : undefined,
-      height: typeof entry.height === "number" ? entry.height : undefined,
-    }))
+    .map((entry) => {
+      const rawUrl =
+        typeof entry.url === "string"
+          ? entry.url
+          : typeof entry.src === "string"
+            ? entry.src
+            : "";
+      const width =
+        typeof entry.width === "number"
+          ? entry.width
+          : typeof entry.config_width === "number"
+            ? entry.config_width
+            : undefined;
+      const height =
+        typeof entry.height === "number"
+          ? entry.height
+          : typeof entry.config_height === "number"
+            ? entry.config_height
+            : undefined;
+      return {
+        url: rawUrl ? decode(rawUrl) : "",
+        width,
+        height,
+      };
+    })
     .filter((entry) => isHttps(entry.url));
   if (!valid.length) return null;
   valid.sort((a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0));
   return valid[0];
 }
 
+function pickBestMediaImage(
+  item: Record<string, unknown>,
+  width?: number,
+  height?: number
+): { url: string; width?: number; height?: number } | null {
+  const candidates: Array<{ url: string; width?: number; height?: number }> = [];
+
+  const versions =
+    item.image_versions2 && typeof item.image_versions2 === "object"
+      ? (item.image_versions2 as Record<string, unknown>).candidates
+      : undefined;
+  const fromVersions = bestImage(versions);
+  if (fromVersions) candidates.push(fromVersions);
+
+  const fromDisplayResources = bestImage(item.display_resources);
+  if (fromDisplayResources) candidates.push(fromDisplayResources);
+
+  if (typeof item.display_url === "string") {
+    const url = decode(item.display_url);
+    if (isHttps(url)) candidates.push({ url, width, height });
+  }
+
+  if (candidates.length) {
+    candidates.sort(
+      (a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0)
+    );
+    return candidates[0];
+  }
+
+  const fallback = item.display_uri || item.thumbnail_src;
+  if (typeof fallback === "string") {
+    const url = decode(fallback);
+    if (isHttps(url)) return { url, width, height };
+  }
+
+  return null;
+}
+
 function mediaFromObject(item: Record<string, unknown>, sourceUrl: string, inheritedCaption?: string): ResilientMediaItem[] {
   const caption = captionOf(item) || inheritedCaption;
-  const versions = item.image_versions2 && typeof item.image_versions2 === "object"
-    ? (item.image_versions2 as Record<string, unknown>).candidates
-    : undefined;
-  const image = bestImage(versions);
-  const video = bestVideo(item.video_versions);
   const [width, height] = dimensions(item);
+  const image = pickBestMediaImage(item, width, height);
+  const video = bestVideo(item.video_versions);
 
   if (video) {
     return [{
@@ -235,19 +308,11 @@ function mediaFromObject(item: Record<string, unknown>, sourceUrl: string, inher
         download_url: url,
         type: "video",
         source_url: sourceUrl,
-        thumbnail: typeof item.display_url === "string" ? decode(item.display_url) : image?.url,
+        thumbnail: image?.url,
         width,
         height,
         caption,
       }];
-    }
-  }
-
-  const display = item.display_url || item.display_uri || item.thumbnail_src;
-  if (typeof display === "string") {
-    const url = decode(display);
-    if (isHttps(url)) {
-      return [{ url, download_url: url, type: "image", source_url: sourceUrl, width, height, caption }];
     }
   }
 
@@ -290,7 +355,8 @@ function childrenOf(item: Record<string, unknown>): Record<string, unknown>[] {
 }
 
 function extractPayload(payload: unknown, sourceUrl: string, shortcode: string): ResilientMediaItem[] {
-  const objects: Record<string, unknown>[] = [];
+  const exactObjects: Record<string, unknown>[] = [];
+  const genericObjects: Record<string, unknown>[] = [];
   const seenObjects = new Set<object>();
 
   function walk(value: unknown, depth: number): void {
@@ -309,6 +375,7 @@ function extractPayload(payload: unknown, sourceUrl: string, shortcode: string):
     const hasMedia = Boolean(
       Array.isArray(object.video_versions) ||
       (object.image_versions2 && typeof object.image_versions2 === "object") ||
+      Array.isArray(object.display_resources) ||
       Array.isArray(object.carousel_media) ||
       (object.edge_sidecar_to_children && typeof object.edge_sidecar_to_children === "object") ||
       typeof object.video_url === "string" ||
@@ -316,18 +383,28 @@ function extractPayload(payload: unknown, sourceUrl: string, shortcode: string):
       typeof object.display_uri === "string"
     );
     if (hasMedia) {
-      if (code === shortcode || short === shortcode || objects.length === 0) objects.unshift(object);
-      else objects.push(object);
+      if (code === shortcode || short === shortcode) exactObjects.push(object);
+      else genericObjects.push(object);
     }
     for (const child of Object.values(object)) walk(child, depth + 1);
   }
 
   walk(payload, 0);
 
+  const scoreObject = (obj: Record<string, unknown>): number => {
+    const children = childrenOf(obj);
+    const first = mediaFromObject(children[0] || obj, sourceUrl)[0];
+    const area = (first?.width ?? 0) * (first?.height ?? 0);
+    return children.length * 100_000_000 + area;
+  };
+
+  exactObjects.sort((a, b) => scoreObject(b) - scoreObject(a));
+  const candidates = exactObjects.length ? exactObjects : genericObjects;
+
   const output: ResilientMediaItem[] = [];
   const seenUrls = new Set<string>();
   const reel = isReel(sourceUrl);
-  for (const object of objects) {
+  for (const object of candidates) {
     const inherited = captionOf(object);
     for (const child of childrenOf(object)) {
       for (const item of mediaFromObject(child, sourceUrl, inherited)) {
@@ -338,6 +415,7 @@ function extractPayload(payload: unknown, sourceUrl: string, shortcode: string):
         if (output.length >= MAX_MEDIA_ITEMS) return output;
       }
     }
+    if (exactObjects.length && output.length) return output;
   }
   return output;
 }
@@ -368,9 +446,15 @@ function openGraph(text: string, sourceUrl: string): ResilientMediaItem[] {
   return [];
 }
 
-async function fetchText(url: string, headers: Record<string, string>): Promise<string> {
+async function fetchText(
+  url: string,
+  headers: Record<string, string>,
+  options?: { method?: "GET" | "POST"; body?: string }
+): Promise<string> {
   const response = await fetch(url, {
+    method: options?.method ?? "GET",
     headers,
+    ...(options?.body !== undefined ? { body: options.body } : {}),
     redirect: "follow",
     cache: "no-store",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -379,32 +463,68 @@ async function fetchText(url: string, headers: Record<string, string>): Promise<
   return response.text();
 }
 
-async function crawlerStrategy(sourceUrl: string, shortcode: string): Promise<ResilientMediaItem[]> {
+interface StrategyOutput {
+  strategy: string;
+  source: "structured" | "opengraph";
+  media: ResilientMediaItem[];
+}
+
+function scoreOutput(output: StrategyOutput): number {
+  const countScore = output.media.length * 1_000_000_000;
+  const structuredBonus = output.source === "structured" ? 500_000_000 : 0;
+  const areaScore = output.media.reduce(
+    (sum, item) => sum + (item.width ?? 0) * (item.height ?? 0),
+    0
+  );
+  return countScore + structuredBonus + areaScore;
+}
+
+function formatDimensions(media: ResilientMediaItem[]): string[] {
+  return media.map((item) =>
+    item.width && item.height ? `${item.width}x${item.height}` : "unknown"
+  );
+}
+
+async function crawlerStrategy(sourceUrl: string, shortcode: string): Promise<StrategyOutput> {
   const html = await fetchText(`https://www.instagram.com/p/${shortcode}/`, {
     "User-Agent": CRAWLER_UA,
     "Accept-Language": "en-US,en;q=0.9",
   });
 
+  const structuredCandidates: StrategyOutput[] = [];
   for (const marker of ["xig_polaris_media", ...MEDIA_MARKERS]) {
     for (const payload of markerPayloads(html, marker)) {
       const media = extractPayload(payload, sourceUrl, shortcode);
-      if (media.length) return media;
+      if (media.length) {
+        structuredCandidates.push({ strategy: "crawler", source: "structured", media });
+      }
       if (payload && typeof payload === "object") {
         const root = payload as Record<string, unknown>;
         const node = root.if_not_gated_logged_out;
         if (node && typeof node === "object") {
           const mediaFromNode = extractPayload(node, sourceUrl, shortcode);
-          if (mediaFromNode.length) return mediaFromNode;
+          if (mediaFromNode.length) {
+            structuredCandidates.push({
+              strategy: "crawler",
+              source: "structured",
+              media: mediaFromNode,
+            });
+          }
         }
       }
     }
   }
+  if (structuredCandidates.length) {
+    structuredCandidates.sort((a, b) => scoreOutput(b) - scoreOutput(a));
+    return structuredCandidates[0];
+  }
+
   const og = openGraph(html, sourceUrl);
-  if (og.length) return og;
+  if (og.length) return { strategy: "crawler", source: "opengraph", media: og };
   throw new Error("Crawler page contained no media");
 }
 
-async function embedStrategy(sourceUrl: string): Promise<ResilientMediaItem[]> {
+async function embedStrategy(sourceUrl: string): Promise<StrategyOutput> {
   const path = new URL(sourceUrl).pathname.replace(/\/+$/, "");
   const html = await fetchText(`https://www.instagram.com${path}/embed/captioned/`, {
     "User-Agent": CHROME_UA,
@@ -412,18 +532,26 @@ async function embedStrategy(sourceUrl: string): Promise<ResilientMediaItem[]> {
     "X-IG-App-ID": IG_APP_ID,
   });
   const shortcode = shortcodeOf(sourceUrl);
+  const structuredCandidates: StrategyOutput[] = [];
   for (const marker of ["gql_data", "xig_polaris_media", ...MEDIA_MARKERS]) {
     for (const payload of markerPayloads(html, marker)) {
       const media = extractPayload(payload, sourceUrl, shortcode);
-      if (media.length) return media;
+      if (media.length) {
+        structuredCandidates.push({ strategy: "embed", source: "structured", media });
+      }
     }
   }
+  if (structuredCandidates.length) {
+    structuredCandidates.sort((a, b) => scoreOutput(b) - scoreOutput(a));
+    return structuredCandidates[0];
+  }
+
   const og = openGraph(html, sourceUrl);
-  if (og.length) return og;
+  if (og.length) return { strategy: "embed", source: "opengraph", media: og };
   throw new Error("Embed page contained no media");
 }
 
-async function graphqlStrategy(sourceUrl: string, shortcode: string): Promise<ResilientMediaItem[]> {
+async function graphqlStrategy(sourceUrl: string, shortcode: string): Promise<StrategyOutput> {
   let last: unknown = null;
   for (const docId of DOC_IDS) {
     try {
@@ -451,29 +579,33 @@ async function graphqlStrategy(sourceUrl: string, shortcode: string): Promise<Re
         doc_id: docId,
       });
 
-      const text = await fetchText("https://www.instagram.com/graphql/query/", {
-        "User-Agent": CHROME_UA,
-        Accept: "*/*",
-        "Content-Type": "application/x-www-form-urlencoded",
-        "X-IG-App-ID": IG_APP_ID,
-        "X-ASBD-ID": "129477",
-        "X-FB-Friendly-Name": "PolarisPostActionLoadPostQueryQuery",
-        Origin: "https://www.instagram.com",
-        Referer: sourceUrl,
-      });
+      const text = await fetchText(
+        "https://www.instagram.com/graphql/query/",
+        {
+          "User-Agent": CHROME_UA,
+          Accept: "*/*",
+          "Content-Type": "application/x-www-form-urlencoded",
+          "X-IG-App-ID": IG_APP_ID,
+          "X-ASBD-ID": "129477",
+          "X-FB-Friendly-Name": "PolarisPostActionLoadPostQueryQuery",
+          Origin: "https://www.instagram.com",
+          Referer: sourceUrl,
+        },
+        { method: "POST", body: body.toString() }
+      );
       last = text;
       if (text) {
         try {
           const payload = JSON.parse(text) as unknown;
           const media = extractPayload(payload, sourceUrl, shortcode);
-          if (media.length) return media;
+          if (media.length) return { strategy: "graphql", source: "structured", media };
         } catch {
           // Continue with marker parsing.
         }
         for (const marker of MEDIA_MARKERS) {
           for (const payload of markerPayloads(text, marker)) {
             const media = extractPayload(payload, sourceUrl, shortcode);
-            if (media.length) return media;
+            if (media.length) return { strategy: "graphql", source: "structured", media };
           }
         }
       }
@@ -484,53 +616,118 @@ async function graphqlStrategy(sourceUrl: string, shortcode: string): Promise<Re
   throw last instanceof Error ? last : new Error("GraphQL extraction failed");
 }
 
-export async function resolveInstagramResilient(inputUrl: string): Promise<ResilientMediaItem[]> {
+async function directStrategy(sourceUrl: string): Promise<StrategyOutput> {
+  const media = await resolveInstagramDirect(sourceUrl);
+  const hasDimensions = media.some((item) => Boolean(item.width && item.height));
+  return {
+    strategy: "direct",
+    source: hasDimensions ? "structured" : "opengraph",
+    media,
+  };
+}
+
+export async function resolveInstagramResilientWithDebug(
+  inputUrl: string
+): Promise<ResilientResolutionResult> {
   const sourceUrl = normalizeUrl(inputUrl);
   const shortcode = shortcodeOf(sourceUrl);
   const reel = isReel(sourceUrl);
+  const attempts: StrategyAttemptDebug[] = [];
 
-  let crawler: Promise<ResilientMediaItem[]>;
-  try {
-    crawler = crawlerStrategy(sourceUrl, shortcode);
-  } catch (error) {
-    crawler = Promise.reject(error);
-  }
+  const filterMedia = (items: ResilientMediaItem[]) => {
+    const sliced = items.slice(0, MAX_MEDIA_ITEMS);
+    return reel ? sliced.filter((item) => item.type === "video") : sliced;
+  };
 
-  // Crawler + embed are the low-request-cost paths. They are run together because
-  // their Instagram responses vary by egress and both can expose a different media set.
-  const primary = await Promise.allSettled([crawler, embedStrategy(sourceUrl)]);
-  const primaryResults = primary
-    .filter((result): result is PromiseFulfilledResult<ResilientMediaItem[]> => result.status === "fulfilled")
-    .map((result) => result.value)
-    .filter((items) => items.length)
-    .map((items) => items.slice(0, MAX_MEDIA_ITEMS));
-
-  if (primaryResults.length) {
-    const best = primaryResults.reduce((a, b) => (b.length > a.length ? b : a));
-    if (reel) {
-      const videos = best.filter((item) => item.type === "video");
-      if (videos.length) return videos;
-    } else if (best.length > 1) {
-      return best;
-    } else {
-      // A one-item result may only be the OG cover. Give GraphQL one chance to upgrade it.
-      try {
-        const gql = await graphqlStrategy(sourceUrl, shortcode);
-        if (gql.length > best.length) return gql.slice(0, MAX_MEDIA_ITEMS);
-      } catch {
-        // Keep the valid primary result.
+  const recordAttempt = (
+    strategy: string,
+    settled: PromiseSettledResult<StrategyOutput>
+  ): StrategyOutput | null => {
+    if (settled.status === "fulfilled") {
+      const filtered = filterMedia(settled.value.media);
+      if (filtered.length) {
+        const normalized: StrategyOutput = { ...settled.value, media: filtered };
+        attempts.push({
+          strategy,
+          status: "ok",
+          mediaCount: normalized.media.length,
+          source: normalized.source,
+          dimensions: formatDimensions(normalized.media),
+        });
+        return normalized;
       }
-      return best;
+      attempts.push({
+        strategy,
+        status: "error",
+        error: "No matching media returned",
+      });
+      return null;
+    }
+    attempts.push({
+      strategy,
+      status: "error",
+      error:
+        settled.reason instanceof Error
+          ? settled.reason.message
+          : "Strategy failed",
+    });
+    return null;
+  };
+
+  // Crawler + embed are the low-request-cost paths. Run together because
+  // Instagram responses vary by egress and either may expose higher-res structured data.
+  const primarySettled = await Promise.allSettled([
+    crawlerStrategy(sourceUrl, shortcode),
+    embedStrategy(sourceUrl),
+  ]);
+
+  const candidates: StrategyOutput[] = [];
+  const crawlerOut = recordAttempt("crawler", primarySettled[0]);
+  if (crawlerOut) candidates.push(crawlerOut);
+  const embedOut = recordAttempt("embed", primarySettled[1]);
+  if (embedOut) candidates.push(embedOut);
+
+  candidates.sort((a, b) => scoreOutput(b) - scoreOutput(a));
+  const bestPrimary = candidates[0] ?? null;
+
+  const needsUpgrade =
+    !bestPrimary ||
+    bestPrimary.source === "opengraph" ||
+    bestPrimary.media.some((item) => !item.width || !item.height) ||
+    (!reel && bestPrimary.media.length === 1);
+
+  if (needsUpgrade) {
+    const upgradeSettled = await Promise.allSettled([
+      graphqlStrategy(sourceUrl, shortcode),
+      ...(!bestPrimary || bestPrimary.source === "opengraph"
+        ? [directStrategy(sourceUrl)]
+        : []),
+    ]);
+
+    const gqlOut = recordAttempt("graphql", upgradeSettled[0]);
+    if (gqlOut) candidates.push(gqlOut);
+
+    if (upgradeSettled[1]) {
+      const directOut = recordAttempt("direct", upgradeSettled[1]);
+      if (directOut) candidates.push(directOut);
     }
   }
 
-  try {
-    const gql = await graphqlStrategy(sourceUrl, shortcode);
-    const videos = reel ? gql.filter((item) => item.type === "video") : gql;
-    if (videos.length) return videos.slice(0, MAX_MEDIA_ITEMS);
-  } catch {
-    // Fall through to the useful final error below.
+  if (candidates.length) {
+    candidates.sort((a, b) => scoreOutput(b) - scoreOutput(a));
+    const winner = candidates[0];
+    return {
+      media: winner.media,
+      strategy: winner.strategy,
+      source: winner.source,
+      attempts,
+    };
   }
 
   throw new Error("Instagram did not expose usable public media to the resolver.");
+}
+
+export async function resolveInstagramResilient(inputUrl: string): Promise<ResilientMediaItem[]> {
+  const result = await resolveInstagramResilientWithDebug(inputUrl);
+  return result.media;
 }

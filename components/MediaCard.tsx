@@ -9,7 +9,7 @@ import {
   saveBlob,
   type MediaItem,
 } from "@/lib/media";
-import type { StoredMediaRecord } from "@/lib/media-types";
+import { formatBytes, type StoredMediaRecord } from "@/lib/media-types";
 
 type Busy = "media" | "thumbnail" | null;
 
@@ -94,8 +94,13 @@ export default function MediaCard({
       </div>
 
       <div className="mt-auto flex flex-col gap-2 p-3">
-        <p className="h-4 text-xs leading-4 text-muted">
-          {item.width && item.height ? `${item.width} × ${item.height}` : ""}
+        <p className="h-4 truncate text-xs leading-4 text-muted">
+          {[
+            item.width && item.height ? `${item.width} × ${item.height}` : "",
+            item.filesize_bytes ? formatBytes(item.filesize_bytes) : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
 
         <div className="flex gap-2">

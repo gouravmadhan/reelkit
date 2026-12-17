@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import type { StoredMediaRecord, UploadMediaRequest } from "@/lib/media-types";
+import {
+  formatBytes,
+  type StoredMediaRecord,
+  type UploadMediaRequest,
+} from "@/lib/media-types";
 import { SessionExpiredError, uploadLookupKey, uploadMediaToR2 } from "@/lib/r2-client";
 
 export interface R2UploadTarget {
@@ -39,10 +43,12 @@ export default function R2UploadActions({
   const [errorMessage, setErrorMessage] = useState("");
 
   const primaryKey = uploadLookupKey(primary.mediaType, primary.mediaUrl);
-  const primaryStored = Boolean(uploadedMap[primaryKey]);
+  const primaryRecord = uploadedMap[primaryKey];
+  const primaryStored = Boolean(primaryRecord);
 
   const thumbKey = thumbnail ? uploadLookupKey("thumbnail", thumbnail.mediaUrl) : "";
-  const thumbStored = Boolean(thumbnail && uploadedMap[thumbKey]);
+  const thumbRecord = thumbnail ? uploadedMap[thumbKey] : undefined;
+  const thumbStored = Boolean(thumbRecord);
 
   async function handleUpload(slot: "primary" | "thumbnail", target: R2UploadTarget) {
     setUploading((prev) => ({ ...prev, [slot]: true }));
@@ -73,10 +79,14 @@ export default function R2UploadActions({
           : target.mediaType === "thumbnail"
             ? "Thumbnail"
             : "Image";
+      const sizeText =
+        result.item.fileSize > 0
+          ? ` (${formatBytes(result.item.fileSize)} · ${result.item.format.toUpperCase()})`
+          : "";
       setStatusMessage(
         result.alreadyUploaded
-          ? `${label} is already stored in R2.`
-          : `${label} uploaded to Cloudflare R2.`
+          ? `${label} is already stored in R2${sizeText}.`
+          : `${label} uploaded to Cloudflare R2${sizeText}.`
       );
     } catch (err) {
       if (err instanceof SessionExpiredError) {
@@ -92,12 +102,19 @@ export default function R2UploadActions({
     }
   }
 
+  const primarySizeTag =
+    primaryRecord && primaryRecord.fileSize > 0
+      ? ` (${formatBytes(primaryRecord.fileSize)})`
+      : "";
+  const thumbSizeTag =
+    thumbRecord && thumbRecord.fileSize > 0
+      ? ` (${formatBytes(thumbRecord.fileSize)})`
+      : "";
+
   const primaryLabel = uploading.primary
     ? "Uploading…"
     : primaryStored
-      ? primary.mediaType === "video"
-        ? "Video in R2"
-        : "Image in R2"
+      ? `${primary.mediaType === "video" ? "Video" : "Image"} in R2${primarySizeTag}`
       : primary.mediaType === "video"
         ? "Upload Video to R2"
         : "Upload Image to R2";
@@ -105,8 +122,17 @@ export default function R2UploadActions({
   const thumbLabel = uploading.thumbnail
     ? "Uploading…"
     : thumbStored
-      ? "Thumbnail in R2"
+      ? `Thumbnail in R2${thumbSizeTag}`
       : "Upload Thumbnail to R2";
+
+  const storedSummaryParts = [
+    primaryRecord
+      ? `${primary.mediaType === "video" ? "Video" : "Image"}: ${formatBytes(primaryRecord.fileSize)} ${primaryRecord.format.toUpperCase()}`
+      : "",
+    thumbRecord
+      ? `Thumbnail: ${formatBytes(thumbRecord.fileSize)} ${thumbRecord.format.toUpperCase()}`
+      : "",
+  ].filter(Boolean);
 
   const isBusy = uploading.primary || uploading.thumbnail;
 
@@ -152,16 +178,27 @@ export default function R2UploadActions({
         </div>
       )}
 
-      {(errorMessage || statusMessage) && (
-        <div aria-live="polite">
+      {(errorMessage || statusMessage || storedSummaryParts.length > 0) && (
+        <div aria-live="polite" className="flex flex-col gap-0.5">
           {errorMessage && (
             <p role="alert" className="text-xs leading-5 text-danger">
               {errorMessage}
             </p>
           )}
-          {statusMessage && !errorMessage && (
+          {!errorMessage && statusMessage && (
             <p role="status" className="text-xs leading-5 text-ok">
               {statusMessage}{" "}
+              <Link
+                href="/library"
+                className="font-semibold underline underline-offset-2 hover:text-ink"
+              >
+                View Library
+              </Link>
+            </p>
+          )}
+          {!errorMessage && !statusMessage && storedSummaryParts.length > 0 && (
+            <p className="text-xs leading-5 text-ok">
+              Stored in R2 ({storedSummaryParts.join(" · ")}){" "}
               <Link
                 href="/library"
                 className="font-semibold underline underline-offset-2 hover:text-ink"

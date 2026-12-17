@@ -152,11 +152,31 @@ function pickBestVideo(entries: unknown[]): { url: string; width?: number; heigh
 function pickBestImage(candidates: unknown[]): { url: string; width?: number; height?: number } | null {
   const valid = candidates
     .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-    .map((entry) => ({
-      url: typeof entry.url === "string" ? decodeEmbedded(entry.url) : "",
-      width: typeof entry.width === "number" ? entry.width : undefined,
-      height: typeof entry.height === "number" ? entry.height : undefined,
-    }))
+    .map((entry) => {
+      const rawUrl =
+        typeof entry.url === "string"
+          ? entry.url
+          : typeof entry.src === "string"
+            ? entry.src
+            : "";
+      const width =
+        typeof entry.width === "number"
+          ? entry.width
+          : typeof entry.config_width === "number"
+            ? entry.config_width
+            : undefined;
+      const height =
+        typeof entry.height === "number"
+          ? entry.height
+          : typeof entry.config_height === "number"
+            ? entry.config_height
+            : undefined;
+      return {
+        url: rawUrl ? decodeEmbedded(rawUrl) : "",
+        width,
+        height,
+      };
+    })
     .filter((entry) => isHttpsUrl(entry.url));
 
   if (!valid.length) return null;
@@ -200,7 +220,30 @@ function mediaItemFromObject(
       ? (item.image_versions2 as Record<string, unknown>).candidates
       : undefined;
 
-  const bestImage = Array.isArray(imageVersions) ? pickBestImage(imageVersions) : null;
+  const imageCandidates: Array<{ url: string; width?: number; height?: number }> = [];
+  const fromVersions = Array.isArray(imageVersions) ? pickBestImage(imageVersions) : null;
+  if (fromVersions) imageCandidates.push(fromVersions);
+  const fromDisplayResources = Array.isArray(item.display_resources)
+    ? pickBestImage(item.display_resources)
+    : null;
+  if (fromDisplayResources) imageCandidates.push(fromDisplayResources);
+  if (typeof item.display_url === "string") {
+    const decoded = decodeEmbedded(item.display_url);
+    const dims = item.dimensions && typeof item.dimensions === "object"
+      ? (item.dimensions as Record<string, unknown>)
+      : null;
+    if (isHttpsUrl(decoded)) {
+      imageCandidates.push({
+        url: decoded,
+        width: typeof dims?.width === "number" ? dims.width : undefined,
+        height: typeof dims?.height === "number" ? dims.height : undefined,
+      });
+    }
+  }
+  imageCandidates.sort(
+    (a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0)
+  );
+  const bestImage = imageCandidates[0] ?? null;
   const videoVersions = Array.isArray(item.video_versions) ? item.video_versions : [];
   const bestVideo = pickBestVideo(videoVersions);
   const dash = dashVideoUrl(item.video_dash_manifest);

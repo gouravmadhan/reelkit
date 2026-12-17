@@ -174,11 +174,22 @@ export default function MediaLibrary() {
         throw new Error(data?.error || "Failed to delete media item.");
       }
 
+      const remaining = items.filter((entry) => entry.id !== item.id);
       setConfirmDeleteId(null);
       setSelectedItems((prev) => prev.filter((selected) => selected.id !== item.id));
       if (previewItem?.id === item.id) setPreviewItem(null);
+      setItems(remaining);
+      setTotal((prev) => Math.max(0, prev - 1));
+      setCounts((prev) => ({
+        ...prev,
+        all: Math.max(0, prev.all - 1),
+        [item.mediaType]: Math.max(0, prev[item.mediaType] - 1),
+      }));
       setStatusNote(`Deleted "${item.originalFilename}" from Cloudflare R2 and MongoDB.`);
-      triggerReload();
+      if (remaining.length === 0 && page > 1) {
+        setLoading(true);
+        setPage((p) => Math.max(1, p - 1));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete media.");
     } finally {
@@ -379,15 +390,34 @@ export default function MediaLibrary() {
       }
 
       const deletedIds = new Set(data.deletedIds || []);
+      const removedRecords = selectedItems.filter((item) => deletedIds.has(item.id));
+      const remaining = items.filter((item) => !deletedIds.has(item.id));
+      const removedCounts = { image: 0, video: 0, thumbnail: 0 };
+      for (const rec of removedRecords) {
+        removedCounts[rec.mediaType] += 1;
+      }
+      const removedTotal = removedRecords.length || (data.deletedCount ?? 0);
+
       setSelectedItems((prev) => prev.filter((item) => !deletedIds.has(item.id)));
       if (previewItem && deletedIds.has(previewItem.id)) setPreviewItem(null);
       setConfirmDeleteSelected(false);
+      setItems(remaining);
+      setTotal((prev) => Math.max(0, prev - removedTotal));
+      setCounts((prev) => ({
+        all: Math.max(0, prev.all - removedTotal),
+        image: Math.max(0, prev.image - removedCounts.image),
+        video: Math.max(0, prev.video - removedCounts.video),
+        thumbnail: Math.max(0, prev.thumbnail - removedCounts.thumbnail),
+      }));
       setStatusNote(
         data.failedCount
           ? `Deleted ${data.deletedCount ?? 0} item${data.deletedCount === 1 ? "" : "s"}; ${data.failedCount} could not be deleted from R2.`
           : `Deleted ${data.deletedCount ?? 0} selected item${data.deletedCount === 1 ? "" : "s"} from Cloudflare R2 and MongoDB.`
       );
-      triggerReload();
+      if (remaining.length === 0 && page > 1) {
+        setLoading(true);
+        setPage((p) => Math.max(1, p - 1));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete selected media.");
     } finally {
@@ -439,7 +469,27 @@ export default function MediaLibrary() {
           ? `Deleted ${count} item${count === 1 ? "" : "s"}, but ${failed} could not be deleted from R2.`
           : `Deleted ${count} item${count === 1 ? "" : "s"} from Cloudflare R2 and MongoDB.`
       );
-      triggerReload();
+
+      if (failed > 0) {
+        triggerReload();
+      } else {
+        setItems([]);
+        setTotal(0);
+        if (typeFilter === "all" && !searchQuery) {
+          setCounts({ all: 0, image: 0, video: 0, thumbnail: 0 });
+        } else if (typeFilter !== "all") {
+          setCounts((prev) => ({
+            ...prev,
+            all: Math.max(0, prev.all - count),
+            [typeFilter]: Math.max(0, prev[typeFilter] - count),
+          }));
+        } else {
+          setCounts((prev) => ({
+            ...prev,
+            all: Math.max(0, prev.all - count),
+          }));
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete all media.");
     } finally {

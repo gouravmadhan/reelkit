@@ -4,7 +4,11 @@ import JSZip from "jszip";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { saveBlob } from "@/lib/media";
+import {
+  BULK_DOWNLOAD_GAP_MS,
+  downloadSequentially,
+  saveBlob,
+} from "@/lib/media";
 import {
   formatBytes,
   mediaTypeLabel,
@@ -45,6 +49,7 @@ function getFileMediaType(file: File): "image" | "video" | null {
 export default function MediaLibrary() {
   const router = useRouter();
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
   const [items, setItems] = useState<StoredMediaRecord[]>([]);
   const [counts, setCounts] = useState({ all: 0, image: 0, video: 0, thumbnail: 0 });
   const [total, setTotal] = useState(0);
@@ -61,6 +66,8 @@ export default function MediaLibrary() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [selectedItems, setSelectedItems] = useState<StoredMediaRecord[]>([]);
   const [downloadingSelected, setDownloadingSelected] = useState(false);
+  const [downloadingSequential, setDownloadingSequential] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState("");
   const [deletingSelected, setDeletingSelected] = useState(false);
   const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -140,6 +147,12 @@ export default function MediaLibrary() {
     setError("");
     setLoading(true);
     setRefreshTick((t) => t + 1);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      downloadAbortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -303,6 +316,34 @@ export default function MediaLibrary() {
     );
   }
 
+  async function fetchLibraryBlob(
+    item: StoredMediaRecord,
+    signal?: AbortSignal
+  ): Promise<{ blob: Blob; filename: string } | null> {
+    const response = await fetch(`${item.downloadUrl}&proxy=1`, {
+      cache: "no-store",
+      signal,
+    });
+    if (response.status === 401) {
+      router.replace("/login?next=/library");
+      router.refresh();
+      return null;
+    }
+    if (!response.ok) {
+      const data = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      throw new Error(data?.error || `Failed to download "${item.originalFilename}".`);
+    }
+
+    const blob = await response.blob();
+    if (!blob.size) {
+      throw new Error(`"${item.originalFilename}" downloaded as an empty file.`);
+    }
+
+    return { blob, filename: item.originalFilename };
+  }
+
   async function handleDownloadSelected() {
     if (!selectedItems.length || selectedItems.length > 20) return;
 
@@ -314,37 +355,20 @@ export default function MediaLibrary() {
       const usedNames = new Set<string>();
 
       for (const item of selectedItems) {
-        const response = await fetch(`${item.downloadUrl}&proxy=1`, {
-          cache: "no-store",
-        });
-        if (response.status === 401) {
-          router.replace("/login?next=/library");
-          router.refresh();
-          return;
-        }
-        if (!response.ok) {
-          const data = (await response.json().catch(() => null)) as {
-            error?: string;
-          } | null;
-          throw new Error(data?.error || `Failed to download "${item.originalFilename}".`);
-        }
+        const fetched = await fetchLibraryBlob(item);
+        if (!fetched) return;
 
-        const blob = await response.blob();
-        if (!blob.size) {
-          throw new Error(`"${item.originalFilename}" downloaded as an empty file.`);
-        }
-
-        const dot = item.originalFilename.lastIndexOf(".");
-        const base = dot > 0 ? item.originalFilename.slice(0, dot) : item.originalFilename;
-        const extension = dot > 0 ? item.originalFilename.slice(dot) : "";
-        let filename = item.originalFilename;
+        const dot = fetched.filename.lastIndexOf(".");
+        const base = dot > 0 ? fetched.filename.slice(0, dot) : fetched.filename;
+        const extension = dot > 0 ? fetched.filename.slice(dot) : "";
+        let filename = fetched.filename;
         let suffix = 1;
         while (usedNames.has(filename.toLowerCase())) {
           filename = `${base} (${suffix})${extension}`;
           suffix += 1;
         }
         usedNames.add(filename.toLowerCase());
-        zip.file(filename, blob, { compression: "STORE" });
+        zip.file(filename, fetched.blob, { compression: "STORE" });
       }
 
       const archive = await zip.generateAsync({
@@ -357,6 +381,129 @@ export default function MediaLibrary() {
       setError(err instanceof Error ? err.message : "Failed to create a ZIP of selected media.");
     } finally {
       setDownloadingSelected(false);
+    }
+  }
+
+  async function runSequentialDownload(records: StoredMediaRecord[]) {
+    if (!records.length) return;
+
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+    setDownloadingSequential(true);
+    setDownloadProgress(`Preparing ${records.length} download${records.length === 1 ? "" : "s"}…`);
+    setError("");
+    setStatusNote("");
+
+    try {
+      const { downloaded, cancelled } = await downloadSequentially(records, {
+        gapMs: BULK_DOWNLOAD_GAP_MS,
+        signal: controller.signal,
+        onProgress: (completed, totalCount, current) => {
+          if (completed < totalCount) {
+            setDownloadProgress(
+              `Downloading ${completed + 1} of ${totalCount}: ${current.originalFilename}`
+            );
+          } else {
+            setDownloadProgress(`Finished downloading ${totalCount} file${totalCount === 1 ? "" : "s"}.`);
+          }
+        },
+        fetchItem: async (item) => {
+          const fetched = await fetchLibraryBlob(item, controller.signal);
+          if (!fetched) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          return fetched;
+        },
+      });
+
+      if (cancelled) {
+        setStatusNote(
+          `Stopped bulk download after saving ${downloaded} file${downloaded === 1 ? "" : "s"}.`
+        );
+      } else {
+        setStatusNote(
+          `Downloaded ${downloaded} file${downloaded === 1 ? "" : "s"} individually.`
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed while downloading media files."
+      );
+    } finally {
+      if (downloadAbortRef.current === controller) {
+        downloadAbortRef.current = null;
+      }
+      setDownloadingSequential(false);
+      setDownloadProgress("");
+    }
+  }
+
+  async function handleDownloadAllMatching() {
+    if (!total || mediaActionInProgress) return;
+
+    // Fast path: everything in the current filter already fits on the loaded page.
+    if (items.length >= total && page === 1) {
+      await runSequentialDownload(items);
+      return;
+    }
+
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+    setDownloadingSequential(true);
+    setDownloadProgress(`Loading list of ${total} items…`);
+    setError("");
+    setStatusNote("");
+
+    try {
+      const allRecords: StoredMediaRecord[] = [];
+      let currentPage = 1;
+      const batchLimit = 60;
+
+      while (true) {
+        const params = new URLSearchParams({
+          type: typeFilter,
+          sort,
+          page: String(currentPage),
+          limit: String(batchLimit),
+        });
+        if (searchQuery) params.set("q", searchQuery);
+
+        const response = await fetch(`/api/media?${params.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (response.status === 401) {
+          router.replace("/login?next=/library");
+          router.refresh();
+          return;
+        }
+        const data = (await response.json()) as MediaLibraryResponse;
+        if (!response.ok) {
+          throw new Error(data?.error || "Failed to load media list for bulk download.");
+        }
+
+        const batch = Array.isArray(data.items) ? data.items : [];
+        allRecords.push(...batch);
+        if (batch.length < batchLimit || allRecords.length >= (data.total || 0)) {
+          break;
+        }
+        currentPage += 1;
+      }
+
+      await runSequentialDownload(allRecords);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setStatusNote("Bulk download cancelled.");
+      } else {
+        setError(
+          err instanceof Error ? err.message : "Failed to start bulk download."
+        );
+      }
+      if (downloadAbortRef.current === controller) {
+        downloadAbortRef.current = null;
+      }
+      setDownloadingSequential(false);
+      setDownloadProgress("");
     }
   }
 
@@ -517,6 +664,7 @@ export default function MediaLibrary() {
   const mediaActionInProgress =
     uploadingFiles ||
     downloadingSelected ||
+    downloadingSequential ||
     deletingSelected ||
     deletingAll ||
     deletingId !== null;
@@ -607,10 +755,21 @@ export default function MediaLibrary() {
           </div>
         </div>
 
-        {uploadProgress && (
-          <p role="status" className="text-sm text-muted">
-            {uploadProgress}
-          </p>
+        {(uploadProgress || downloadProgress) && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="status" className="text-sm text-muted">
+              {downloadProgress || uploadProgress}
+            </p>
+            {downloadingSequential && (
+              <button
+                type="button"
+                onClick={() => downloadAbortRef.current?.abort()}
+                className="rounded-lg border border-line bg-canvas px-3 py-1 text-xs font-medium text-ink hover:border-ink"
+              >
+                Stop download
+              </button>
+            )}
+          </div>
         )}
 
         <div className="flex flex-wrap items-center gap-2">
@@ -645,7 +804,7 @@ export default function MediaLibrary() {
           })}
 
           {(items.length > 0 || selectedItems.length > 0) && !loading && (
-            <div className="flex shrink-0 flex-nowrap items-center gap-2 sm:ml-auto">
+            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
               {items.length > 0 && (
                 <button
                   type="button"
@@ -658,6 +817,18 @@ export default function MediaLibrary() {
                   )
                     ? "Deselect page"
                     : "Select page"}
+                </button>
+              )}
+              {configured && r2Configured && total > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadAllMatching()}
+                  disabled={mediaActionInProgress}
+                  className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-accent/20 disabled:opacity-50 sm:text-sm"
+                >
+                  {downloadingSequential
+                    ? "Downloading…"
+                    : `Download all${typeFilter !== "all" ? ` ${scopeLabel}` : ""} (${total})`}
                 </button>
               )}
               {configured && r2Configured && total > 0 && (
@@ -684,7 +855,15 @@ export default function MediaLibrary() {
                 disabled={mediaActionInProgress || selectedItems.length > 20}
                 className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-accent/20 disabled:opacity-50 sm:text-sm"
               >
-                {downloadingSelected ? "Creating ZIP…" : "Download selected"}
+                {downloadingSelected ? "Creating ZIP…" : "Download ZIP"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runSequentialDownload(selectedItems)}
+                disabled={mediaActionInProgress}
+                className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-accent/20 disabled:opacity-50 sm:text-sm"
+              >
+                {downloadingSequential ? "Downloading…" : "Download individually"}
               </button>
               <button
                 type="button"
@@ -711,7 +890,7 @@ export default function MediaLibrary() {
 
         {selectedItems.length > 20 && (
           <p className="text-xs text-muted">
-            Bulk downloads support up to 20 files. Remove some files from your selection to continue.
+            ZIP downloads support up to 20 files; use Download individually for larger selections.
           </p>
         )}
         {selectedItems.length > 100 && (

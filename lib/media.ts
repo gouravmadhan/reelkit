@@ -32,9 +32,10 @@ export function buildDownloadEndpoint(
 /** Fetches a file through the download proxy and returns its blob and filename. */
 export async function fetchFile(
   endpoint: string,
-  fallbackName: string
+  fallbackName: string,
+  signal?: AbortSignal
 ): Promise<{ blob: Blob; filename: string }> {
-  const response = await fetch(endpoint, { cache: "no-store" });
+  const response = await fetch(endpoint, { cache: "no-store", signal });
   const contentType = response.headers.get("content-type") || "";
 
   if (!response.ok || contentType.includes("application/json")) {
@@ -85,14 +86,16 @@ export function sniff(b: Uint8Array): { mime: string; ext: string } | null {
 export async function fetchVerified(
   url: string,
   wantVideo: boolean,
-  index = 0
+  index = 0,
+  signal?: AbortSignal
 ): Promise<{ blob: Blob; ext: string }> {
   const attempts: Array<() => Promise<Response>> = [
-    () => fetch(url, { referrerPolicy: "no-referrer" }),
-    () => fetch(buildDownloadEndpoint(url, index), { cache: "no-store" }),
+    () => fetch(url, { referrerPolicy: "no-referrer", signal }),
+    () => fetch(buildDownloadEndpoint(url, index), { cache: "no-store", signal }),
   ];
   const problems: string[] = [];
   for (const attempt of attempts) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     try {
       const response = await attempt();
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -103,10 +106,81 @@ export async function fetchVerified(
       }
       return { blob: new Blob([bytes], { type: kind.mime }), ext: kind.ext };
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
       problems.push(err instanceof Error ? err.message : "failed");
     }
   }
   throw new Error(
     `Couldn't download this file (${problems.join("; ")}). The link may have expired — paste a fresh page source.`
   );
+}
+
+export const BULK_DOWNLOAD_GAP_MS = 1500;
+
+function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Downloads items one by one with a delay between files so browsers save each file without zipping. */
+export async function downloadSequentially<T>(
+  items: T[],
+  options: {
+    gapMs?: number;
+    signal?: AbortSignal;
+    onProgress?: (completed: number, total: number, currentItem: T) => void;
+    fetchItem: (item: T, index: number) => Promise<{ blob: Blob; filename: string }>;
+  }
+): Promise<{ downloaded: number; cancelled: boolean }> {
+  const gapMs = options.gapMs ?? BULK_DOWNLOAD_GAP_MS;
+  let downloaded = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    if (options.signal?.aborted) {
+      return { downloaded, cancelled: true };
+    }
+    const current = items[i];
+    options.onProgress?.(downloaded, items.length, current);
+
+    try {
+      const { blob, filename } = await options.fetchItem(current, i);
+      if (options.signal?.aborted) {
+        return { downloaded, cancelled: true };
+      }
+      saveBlob(blob, filename);
+      downloaded += 1;
+      options.onProgress?.(downloaded, items.length, current);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return { downloaded, cancelled: true };
+      }
+      throw err;
+    }
+
+    if (i < items.length - 1) {
+      try {
+        await waitWithSignal(gapMs, options.signal);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return { downloaded, cancelled: true };
+        }
+        throw err;
+      }
+    }
+  }
+
+  return { downloaded, cancelled: false };
 }

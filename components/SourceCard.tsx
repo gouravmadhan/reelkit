@@ -202,6 +202,7 @@ export default function SourceCard({
                     username,
                     width: video.width,
                     height: video.height,
+                    sourcePlatform: "instagram",
                   }
                 : {
                     mediaUrl: image!.url,
@@ -213,6 +214,7 @@ export default function SourceCard({
                     username,
                     width: image!.width,
                     height: image!.height,
+                    sourcePlatform: "instagram",
                   }
             }
             thumbnail={
@@ -227,6 +229,7 @@ export default function SourceCard({
                     username,
                     width: image.width,
                     height: image.height,
+                    sourcePlatform: "instagram",
                   }
                 : null
             }

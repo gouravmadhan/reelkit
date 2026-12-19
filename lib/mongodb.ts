@@ -1,5 +1,9 @@
 import { Collection, Db, MongoClient, ObjectId } from "mongodb";
-import type { StoredMediaType } from "@/lib/media-types";
+import type {
+  MediaContentCategory,
+  MediaSourcePlatform,
+  StoredMediaType,
+} from "@/lib/media-types";
 
 export interface MediaDocument {
   _id?: ObjectId;
@@ -15,6 +19,9 @@ export interface MediaDocument {
   postCode: string | null;
   username: string | null;
   caption: string | null;
+  sourcePlatform?: MediaSourcePlatform | null;
+  contentCategory?: MediaContentCategory | null;
+  originalMediaUrl?: string | null;
   width: number | null;
   height: number | null;
   itemIndex: number | null;
@@ -80,6 +87,7 @@ export async function getMediaCollection(): Promise<Collection<MediaDocument>> {
       collection.createIndex({ canonicalKey: 1 }, { unique: true }),
       collection.createIndex({ uploadedAt: -1 }),
       collection.createIndex({ mediaType: 1, uploadedAt: -1 }),
+      collection.createIndex({ sourcePlatform: 1, contentCategory: 1, uploadedAt: -1 }),
       collection.createIndex({ postCode: 1 }),
       collection.updateMany(
         {

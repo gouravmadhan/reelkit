@@ -38,6 +38,8 @@ export async function serializeMediaDocument(
     postCode: doc.postCode,
     username: doc.username,
     caption: doc.caption,
+    sourcePlatform: doc.sourcePlatform ?? null,
+    contentCategory: doc.contentCategory ?? null,
     width: doc.width,
     height: doc.height,
     itemIndex: doc.itemIndex,

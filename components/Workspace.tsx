@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Downloader from "@/components/Downloader";
+import SnapchatExtractor from "@/components/SnapchatExtractor";
 import SourceExtractor from "@/components/SourceExtractor";
 
-type Mode = "link" | "source";
+type Mode = "link" | "source" | "snapchat";
 
 export default function Workspace() {
   const [mode, setMode] = useState<Mode>("link");
@@ -31,6 +32,7 @@ export default function Workspace() {
       <div role="tablist" aria-label="Fetch method" className="inline-flex gap-1 rounded-xl border border-line bg-paper p-1">
         {tab("link", "Paste link")}
         {tab("source", "Paste page source")}
+        {tab("snapchat", "Snapchat")}
       </div>
 
       <div className="mt-4">
@@ -39,6 +41,9 @@ export default function Workspace() {
         </div>
         <div role="tabpanel" id="panel-source" aria-labelledby="tab-source" hidden={mode !== "source"}>
           <SourceExtractor link={link} onLinkChange={setLink} />
+        </div>
+        <div role="tabpanel" id="panel-snapchat" aria-labelledby="tab-snapchat" hidden={mode !== "snapchat"}>
+          <SnapchatExtractor />
         </div>
       </div>
     </div>

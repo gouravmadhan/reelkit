@@ -8,11 +8,11 @@ export default function Home() {
 
       <main className="flex-1 pb-16 pt-6 sm:pt-12">
         <h1 className="font-display max-w-2xl text-4xl leading-[1.1] text-ink sm:text-6xl">
-          Save Instagram photos, videos and Reels.
+          Save media from Instagram and Snapchat.
         </h1>
         <p className="mt-4 max-w-xl text-lg text-muted">
-          Paste a link to a public post, Reel or share link. Download each photo, video or thumbnail on its own,
-          or grab a whole carousel as a ZIP. For stories and accounts you follow, paste the page source instead.
+          Extract public Instagram posts, Reels, stories, and Snapchat profile media. Download individual items or
+          upload originals and thumbnails to Cloudflare R2 for your Media Library.
         </p>
 
         <div className="mt-8">

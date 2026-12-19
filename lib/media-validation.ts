@@ -6,7 +6,10 @@ const ALLOWED_MEDIA_HOSTS = [
   "instagram.com",
   "fbcdn.net",
   "fbsbx.com",
+  "cf-st.sc-cdn.net",
+  "bolt-gcdn.sc-cdn.net",
 ];
+const SNAPCHAT_MEDIA_HOSTS = new Set(["cf-st.sc-cdn.net", "bolt-gcdn.sc-cdn.net"]);
 
 const DEFAULT_MAX_MB = 500;
 
@@ -21,6 +24,10 @@ export function isAllowedMediaHost(hostname: string): boolean {
   return ALLOWED_MEDIA_HOSTS.some(
     (allowed) => host === allowed || host.endsWith(`.${allowed}`)
   );
+}
+
+export function isSnapchatMediaHost(hostname: string): boolean {
+  return SNAPCHAT_MEDIA_HOSTS.has(hostname.toLowerCase());
 }
 
 export function validateMediaUrl(rawUrl: string): URL {
@@ -44,6 +51,29 @@ export function validateOptionalInstagramSourceUrl(rawUrl?: string): string | nu
     return null;
   }
   return parsed.toString();
+}
+
+export function validateOptionalMediaSourceUrl(
+  rawUrl: string | undefined,
+  platform: "instagram" | "snapchat" | null
+): string | null {
+  if (!rawUrl || !rawUrl.trim() || !platform) return null;
+  if (platform === "instagram") return validateOptionalInstagramSourceUrl(rawUrl);
+
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (
+      parsed.protocol === "https:" &&
+      (parsed.hostname.toLowerCase() === "snapchat.com" ||
+        parsed.hostname.toLowerCase() === "www.snapchat.com") &&
+      /^\/@[\w.-]+\/?$/.test(parsed.pathname)
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 /**

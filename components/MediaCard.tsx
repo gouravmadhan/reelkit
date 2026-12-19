@@ -133,6 +133,7 @@ export default function MediaCard({
             index,
             postCode,
             caption: item.caption,
+            sourcePlatform: "instagram",
             width: item.width,
             height: item.height,
           }}
@@ -146,6 +147,7 @@ export default function MediaCard({
                   index,
                   postCode,
                   caption: item.caption,
+                  sourcePlatform: "instagram",
                 }
               : null
           }

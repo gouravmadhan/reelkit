@@ -2,16 +2,23 @@ import { NextResponse } from "next/server";
 import { extractInstagramMedia } from "@/lib/instagram/extract";
 import { resolveInstagramResilient } from "@/lib/instagram/resilient";
 import { serializeMediaDocument } from "@/lib/media-serializer";
-import { extractPostCodeFromUrl, type StoredMediaType } from "@/lib/media-types";
+import {
+  extractPostCodeFromUrl,
+  type MediaContentCategory,
+  type MediaSourcePlatform,
+  type StoredMediaType,
+} from "@/lib/media-types";
 import {
   buildCanonicalKey,
   getExtensionFromMimeOrUrl,
   getMaxUploadSizeBytes,
   isContentTypeCompatible,
+  isSnapchatMediaHost,
   sanitizeFilename,
   sniffMediaHeader,
   validateMediaUrl,
   validateOptionalInstagramSourceUrl,
+  validateOptionalMediaSourceUrl,
 } from "@/lib/media-validation";
 import { getMediaCollection, isMongoConfigured, type MediaDocument } from "@/lib/mongodb";
 import {
@@ -26,15 +33,39 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const VALID_MEDIA_TYPES = new Set<StoredMediaType>(["image", "video", "thumbnail"]);
+const VALID_PLATFORMS = new Set<MediaSourcePlatform>(["instagram", "snapchat"]);
+const VALID_CATEGORIES = new Set<MediaContentCategory>([
+  "posts",
+  "current-stories",
+  "stories",
+  "spotlight",
+  "other",
+]);
 
-async function fetchUpstreamMedia(mediaUrl: string): Promise<Response> {
+function categoryFromInstagramSource(sourceUrl: string | null): MediaContentCategory | null {
+  if (!sourceUrl) return null;
+  const segments = new URL(sourceUrl).pathname.toLowerCase().split("/");
+  if (segments.includes("stories")) return "stories";
+  if (segments.some((segment) => ["p", "reel", "reels", "tv"].includes(segment))) {
+    return "posts";
+  }
+  return "other";
+}
+
+async function fetchUpstreamMedia(
+  mediaUrl: string,
+  sourcePlatform: MediaSourcePlatform | null
+): Promise<Response> {
   return fetch(mediaUrl, {
     method: "GET",
     headers: {
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
       Accept: "*/*",
-      Referer: "https://www.instagram.com/",
+      Referer:
+        sourcePlatform === "snapchat"
+          ? "https://www.snapchat.com/"
+          : "https://www.instagram.com/",
     },
     redirect: "follow",
     cache: "no-store",
@@ -101,7 +132,7 @@ function createValidatedStream(
         : cleanMime.startsWith("image/");
     if (!mimeMatches) {
       throw new Error(
-        "Instagram returned an invalid or expired file instead of media."
+        "The media source returned an invalid or expired file instead of media."
       );
     }
   };
@@ -195,14 +226,59 @@ export async function POST(request: Request) {
       validatedMediaUrl = validateMediaUrl(rawMediaUrl);
     } catch {
       return NextResponse.json(
-        { error: "Media URL must be an HTTPS URL from an allowed Instagram CDN host." },
+        { error: "Media URL must be an HTTPS URL from an allowed media CDN host." },
         { status: 400 }
       );
     }
 
-    const sourceUrl = validateOptionalInstagramSourceUrl(
-      typeof body.sourceUrl === "string" ? body.sourceUrl : undefined
-    );
+    const rawSourceUrl = typeof body.sourceUrl === "string" ? body.sourceUrl : undefined;
+    const requestedPlatform =
+      typeof body.sourcePlatform === "string" ? body.sourcePlatform : undefined;
+    if (
+      body.sourcePlatform !== undefined &&
+      (!requestedPlatform || !VALID_PLATFORMS.has(requestedPlatform as MediaSourcePlatform))
+    ) {
+      return NextResponse.json({ error: "Invalid source platform." }, { status: 400 });
+    }
+    const sourcePlatform =
+      (requestedPlatform as MediaSourcePlatform | undefined) ??
+      (validateOptionalInstagramSourceUrl(rawSourceUrl) ? "instagram" : null);
+    const sourceUrl = validateOptionalMediaSourceUrl(rawSourceUrl, sourcePlatform);
+    if (requestedPlatform && rawSourceUrl && !sourceUrl) {
+      return NextResponse.json(
+        { error: "The source URL does not match the selected platform." },
+        { status: 400 }
+      );
+    }
+    if (sourcePlatform === "snapchat" && !sourceUrl) {
+      return NextResponse.json(
+        { error: "A valid Snapchat profile URL is required for Snapchat uploads." },
+        { status: 400 }
+      );
+    }
+    if (sourcePlatform === "snapchat" && !isSnapchatMediaHost(validatedMediaUrl.hostname)) {
+      return NextResponse.json(
+        { error: "Snapchat media must come from an approved Snapchat CDN host." },
+        { status: 400 }
+      );
+    }
+    if (
+      body.contentCategory !== undefined &&
+      (typeof body.contentCategory !== "string" ||
+        !VALID_CATEGORIES.has(body.contentCategory as MediaContentCategory))
+    ) {
+      return NextResponse.json({ error: "Invalid content category." }, { status: 400 });
+    }
+    const requestedCategory =
+      typeof body.contentCategory === "string" &&
+      VALID_CATEGORIES.has(body.contentCategory as MediaContentCategory)
+        ? (body.contentCategory as MediaContentCategory)
+        : null;
+    const contentCategory =
+      requestedCategory ??
+      (sourcePlatform === "instagram"
+        ? categoryFromInstagramSource(sourceUrl) || "other"
+        : "other");
     const requestedIndex =
       typeof body.index === "number" && Number.isInteger(body.index) && body.index >= 0
         ? body.index
@@ -224,14 +300,14 @@ export async function POST(request: Request) {
     }
 
     let activeUrl = validatedMediaUrl.toString();
-    let upstream = await fetchUpstreamMedia(activeUrl);
+    let upstream = await fetchUpstreamMedia(activeUrl, sourcePlatform);
 
-    if (!upstream.ok && sourceUrl) {
+    if (!upstream.ok && sourceUrl && sourcePlatform === "instagram") {
       const refreshed = await refreshExpiredMediaUrl(sourceUrl, requestedIndex, mediaType);
       if (refreshed && refreshed !== activeUrl) {
         try {
           const revalidated = validateMediaUrl(refreshed);
-          const retry = await fetchUpstreamMedia(revalidated.toString());
+          const retry = await fetchUpstreamMedia(revalidated.toString(), sourcePlatform);
           if (retry.ok) {
             upstream = retry;
             activeUrl = revalidated.toString();
@@ -245,8 +321,8 @@ export async function POST(request: Request) {
     if (!upstream.ok || !upstream.body) {
       const expiredHint =
         upstream.status === 403 || upstream.status === 410 || upstream.status === 404
-          ? "The Instagram media link appears to have expired. Re-extract the post and try again."
-          : `Instagram CDN returned HTTP ${upstream.status}. Please try again.`;
+          ? "The media link appears to have expired. Re-extract the profile or post and try again."
+          : `The media CDN returned HTTP ${upstream.status}. Please try again.`;
       return NextResponse.json({ error: expiredHint }, { status: 502 });
     }
 
@@ -314,6 +390,8 @@ export async function POST(request: Request) {
         contentType: resolvedMime,
         metadata: {
           mediatype: mediaType,
+          ...(sourcePlatform ? { sourceplatform: sourcePlatform } : {}),
+          ...(contentCategory ? { contentcategory: contentCategory } : {}),
           ...(postCode ? { postcode: postCode } : {}),
         },
       });
@@ -351,6 +429,9 @@ export async function POST(request: Request) {
         typeof body.caption === "string" && body.caption.trim()
           ? body.caption.trim().slice(0, 2200)
           : null,
+      sourcePlatform,
+      contentCategory,
+      originalMediaUrl: activeUrl,
       width:
         typeof body.width === "number" && Number.isFinite(body.width)
           ? Math.round(body.width)

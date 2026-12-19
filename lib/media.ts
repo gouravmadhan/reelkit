@@ -87,7 +87,8 @@ export async function fetchVerified(
   url: string,
   wantVideo: boolean,
   index = 0,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  failureHint = "paste a fresh page source"
 ): Promise<{ blob: Blob; ext: string }> {
   const attempts: Array<() => Promise<Response>> = [
     () => fetch(url, { referrerPolicy: "no-referrer", signal }),
@@ -111,7 +112,7 @@ export async function fetchVerified(
     }
   }
   throw new Error(
-    `Couldn't download this file (${problems.join("; ")}). The link may have expired — paste a fresh page source.`
+    `Couldn't download this file (${problems.join("; ")}). The link may have expired — ${failureHint}.`
   );
 }
 

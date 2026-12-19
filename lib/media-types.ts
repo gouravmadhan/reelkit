@@ -1,4 +1,11 @@
 export type StoredMediaType = "image" | "video" | "thumbnail";
+export type MediaSourcePlatform = "instagram" | "snapchat";
+export type MediaContentCategory =
+  | "posts"
+  | "current-stories"
+  | "stories"
+  | "spotlight"
+  | "other";
 
 export interface StoredMediaRecord {
   id: string;
@@ -14,6 +21,8 @@ export interface StoredMediaRecord {
   postCode: string | null;
   username: string | null;
   caption: string | null;
+  sourcePlatform: MediaSourcePlatform | null;
+  contentCategory: MediaContentCategory | null;
   width: number | null;
   height: number | null;
   itemIndex: number | null;
@@ -30,6 +39,8 @@ export interface UploadMediaRequest {
   postCode?: string;
   username?: string;
   caption?: string;
+  sourcePlatform?: MediaSourcePlatform;
+  contentCategory?: MediaContentCategory;
   width?: number;
   height?: number;
 }

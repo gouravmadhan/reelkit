@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   formatBytes,
+  type MediaContentCategory,
+  type MediaSourcePlatform,
   type StoredMediaRecord,
   type UploadMediaRequest,
 } from "@/lib/media-types";
@@ -19,6 +21,8 @@ export interface R2UploadTarget {
   postCode?: string;
   username?: string;
   caption?: string;
+  sourcePlatform?: MediaSourcePlatform;
+  contentCategory?: MediaContentCategory;
   width?: number;
   height?: number;
 }
@@ -64,6 +68,8 @@ export default function R2UploadActions({
       postCode: target.postCode,
       username: target.username,
       caption: target.caption,
+      sourcePlatform: target.sourcePlatform,
+      contentCategory: target.contentCategory,
       width: target.width,
       height: target.height,
     };

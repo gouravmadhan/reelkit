@@ -12,13 +12,25 @@ import {
 import {
   formatBytes,
   mediaTypeLabel,
+  type MediaContentCategory,
   type MediaLibraryResponse,
+  type MediaSourcePlatform,
   type StoredMediaRecord,
   type StoredMediaType,
 } from "@/lib/media-types";
 
 type TypeFilter = "all" | StoredMediaType;
+type SourceFilter = "all" | MediaSourcePlatform;
+type CategoryFilter = "all" | MediaContentCategory;
 type SortOption = "newest" | "oldest" | "largest";
+
+const CATEGORY_LABELS: Record<MediaContentCategory, string> = {
+  posts: "Posts",
+  "current-stories": "Current Stories",
+  stories: "Stories",
+  spotlight: "Spotlight",
+  other: "Other",
+};
 
 const PAGE_SIZE = 20;
 const VIDEO_EXTENSIONS = new Set(["avi", "m4v", "mov", "mp4", "webm"]);
@@ -55,6 +67,8 @@ export default function MediaLibrary() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const [sort, setSort] = useState<SortOption>("newest");
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -99,6 +113,8 @@ export default function MediaLibrary() {
 
     const params = new URLSearchParams({
       type: typeFilter,
+      source: sourceFilter,
+      category: categoryFilter,
       sort,
       page: String(page),
       limit: String(PAGE_SIZE),
@@ -141,7 +157,7 @@ export default function MediaLibrary() {
       });
 
     return () => controller.abort();
-  }, [typeFilter, sort, page, searchQuery, refreshTick, router]);
+  }, [typeFilter, sourceFilter, categoryFilter, sort, page, searchQuery, refreshTick, router]);
 
   const triggerReload = useCallback(() => {
     setError("");
@@ -471,6 +487,8 @@ export default function MediaLibrary() {
       while (true) {
         const params = new URLSearchParams({
           type: typeFilter,
+          source: sourceFilter,
+          category: categoryFilter,
           sort,
           page: String(currentPage),
           limit: String(batchLimit),
@@ -583,7 +601,11 @@ export default function MediaLibrary() {
     setError("");
     setStatusNote("");
     try {
-      const params = new URLSearchParams({ type: typeFilter });
+      const params = new URLSearchParams({
+        type: typeFilter,
+        source: sourceFilter,
+        category: categoryFilter,
+      });
       if (searchQuery) params.set("q", searchQuery);
 
       const response = await fetch(`/api/media?${params.toString()}`, {
@@ -623,7 +645,12 @@ export default function MediaLibrary() {
           : `Deleted ${count} item${count === 1 ? "" : "s"} from Cloudflare R2 and MongoDB.`
       );
 
-      if (failed > 0) {
+      if (
+        failed > 0 ||
+        searchQuery ||
+        sourceFilter !== "all" ||
+        categoryFilter !== "all"
+      ) {
         triggerReload();
       } else {
         setItems([]);
@@ -759,6 +786,46 @@ export default function MediaLibrary() {
               </button>
             </div>
           </div>
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-muted">
+            Source
+            <select
+              value={sourceFilter}
+              onChange={(event) => {
+                setConfirmDeleteAll(false);
+                setLoading(true);
+                setPage(1);
+                setSourceFilter(event.target.value as SourceFilter);
+              }}
+              className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-3 text-sm text-ink sm:flex-none"
+            >
+              <option value="all">All sources</option>
+              <option value="instagram">Instagram</option>
+              <option value="snapchat">Snapchat</option>
+            </select>
+          </label>
+          <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-muted">
+            Category
+            <select
+              value={categoryFilter}
+              onChange={(event) => {
+                setConfirmDeleteAll(false);
+                setLoading(true);
+                setPage(1);
+                setCategoryFilter(event.target.value as CategoryFilter);
+              }}
+              className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-3 text-sm text-ink sm:flex-none"
+            >
+              <option value="all">All categories</option>
+              <option value="posts">Posts</option>
+              <option value="current-stories">Current Stories</option>
+              <option value="stories">Stories</option>
+              <option value="spotlight">Spotlight</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
         </div>
 
         {(uploadProgress || downloadProgress) && (
@@ -946,7 +1013,9 @@ export default function MediaLibrary() {
               <strong className="text-danger">
                 {total} {total === 1 ? scopeLabel.replace(/s$/, "") : scopeLabel}
               </strong>
-              {searchQuery ? ` matching “${searchQuery}”` : ""} from Cloudflare R2 and MongoDB?
+              {searchQuery ? ` matching “${searchQuery}”` : ""}
+              {sourceFilter !== "all" ? ` from ${sourceFilter}` : ""}
+              {categoryFilter !== "all" ? ` in ${categoryFilter}` : ""} from Cloudflare R2 and MongoDB?
             </p>
             <div className="flex shrink-0 items-center gap-2">
               <button
@@ -995,17 +1064,17 @@ export default function MediaLibrary() {
       ) : items.length === 0 ? (
         <div className="mt-6 rounded-2xl border border-line bg-paper p-8 text-center">
           <h2 className="font-display text-2xl text-ink">
-            {searchQuery || typeFilter !== "all"
+            {searchQuery || typeFilter !== "all" || sourceFilter !== "all" || categoryFilter !== "all"
               ? "No matching media found"
               : "Your Media Library is empty"}
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-muted">
-            {searchQuery || typeFilter !== "all"
-              ? "Try clearing your search or switching the media type filter."
+            {searchQuery || typeFilter !== "all" || sourceFilter !== "all" || categoryFilter !== "all"
+              ? "Try clearing your search or changing the source, category, or media type filters."
               : "Upload photos and videos from your device, or extract Instagram media and upload it to store it permanently here."}
           </p>
           <div className="mt-5 flex justify-center gap-3">
-            {(searchQuery || typeFilter !== "all") && (
+            {(searchQuery || typeFilter !== "all" || sourceFilter !== "all" || categoryFilter !== "all") && (
               <button
                 type="button"
                 onClick={() => {
@@ -1014,6 +1083,8 @@ export default function MediaLibrary() {
                   setSearchInput("");
                   setSearchQuery("");
                   setTypeFilter("all");
+                  setSourceFilter("all");
+                  setCategoryFilter("all");
                   setPage(1);
                 }}
                 className="btn-secondary"
@@ -1103,6 +1174,18 @@ export default function MediaLibrary() {
                           {item.username ? `@${item.username}` : ""}
                           {item.username && item.postCode ? " · " : ""}
                           {item.postCode ? `Post ${item.postCode}` : ""}
+                        </p>
+                      )}
+                      {(item.sourcePlatform || item.contentCategory) && (
+                        <p className="mt-1 text-xs text-muted">
+                          {item.sourcePlatform
+                            ? item.sourcePlatform === "snapchat"
+                              ? "Snapchat"
+                              : "Instagram"
+                            : "Uploaded file"}
+                          {item.contentCategory
+                            ? ` · ${CATEGORY_LABELS[item.contentCategory]}`
+                            : ""}
                         </p>
                       )}
                       {item.caption && (

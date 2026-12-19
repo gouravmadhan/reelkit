@@ -1,18 +1,19 @@
 # Reelkit
 
-A web app for extracting and saving photos, videos, Reels, stories, thumbnails and carousel images from Instagram — with optional permanent **Cloudflare R2** cloud storage, **MongoDB** metadata tracking, and a dedicated **Media Library**.
+A web app for extracting and saving photos, videos, Reels, stories, Spotlight videos, thumbnails and carousel images from Instagram and Snapchat — with optional permanent **Cloudflare R2** cloud storage, **MongoDB** metadata tracking, and a dedicated **Media Library**.
 
 ## Features
 
 - **Paste link:** fetch a public post, Reel or video URL (no login). Share links such as `instagram.com/share/<code>` also work: the server requests the link without following the redirect, reads the `Location` header and continues with the real post address
 - **Paste page source:** open the link's `view-source:` version while logged in to Instagram, copy the page, paste it, and extract stories, posts, Reels and carousels, including accounts you follow. Parsing happens in your browser
+- **Snapchat profiles:** paste a Snapchat username, `snapchat.com/add/<username>`, or Snapchat `snapchat.com/t/<token>` short link to extract public profile metadata, current Stories, Spotlight videos, and Story Highlights from Snapchat's structured profile response. Categorized extraction history is kept in this browser
 - Choose the quality of each video or photo from every version Instagram lists, or set highest/lowest for everything
 - Tagged accounts are listed and can be copied
 - Files are named after their post (for example `DgpZwj-EkIM-1.jpg`, `DgpZwj-EkIM-1-thumbnail.jpg`, or `username-code-1.mp4` when the username is known), so each post's downloads have distinct names
 - Download individual photos, videos, Reels, and thumbnails, or download carousels as a ZIP
-- **Upload directly to Cloudflare R2:** independent **Upload Image to R2**, **Upload Video to R2**, and **Upload Thumbnail to R2** actions stream original media directly from Instagram CDN to R2 without downloading files to your device
+- **Upload directly to Cloudflare R2:** independent **Upload Image to R2**, **Upload Video to R2**, and **Upload Thumbnail to R2** actions stream original media directly from Instagram or Snapchat CDN to R2 without downloading files to your device
 - **Duplicate detection:** automatically detects media already stored in R2 and prevents redundant uploads
-- **Media Library (`/library`):** upload multiple photos and videos from your device, browse, preview, search, filter (`All`, `Images`, `Videos`, `Thumbnails`), sort, download directly from R2, or delete items from both R2 and MongoDB
+- **Media Library (`/library`):** upload multiple photos and videos from your device, browse, preview, search, filter by source, category, or media type, sort, download directly from R2, or delete items from both R2 and MongoDB
 - Loading, error and success feedback; responsive across desktop, tablet and mobile
 
 ## Tech stack
@@ -32,6 +33,7 @@ app/
   library/page.tsx               Media Library page (/library)
   globals.css                    Theme tokens and button styles
   api/download/route.ts          POST: resolves a post URL to a list of media
+  api/snapchat/extract/route.ts  POST: fetches a public Snapchat profile and parses its structured media
   api/download/file/route.ts     GET: streams a media file as a download
   api/media/route.ts             GET: lists, searches, and filters stored media
   api/media/upload/route.ts      POST: validates & streams media directly to R2 + saves metadata
@@ -48,6 +50,7 @@ components/
   SourceCard.tsx                 Card for page-source media + R2 upload actions
   R2UploadActions.tsx            Independent R2 upload controls & status indicator
   MediaLibrary.tsx               Searchable, filterable Media Library + lightbox preview
+  SnapchatExtractor.tsx          Snapchat profile extraction, categorization, history, and R2 actions
 lib/
   media.ts                       Shared types, download helpers, file-type check
   media-types.ts                 R2/MongoDB DTO types and formatting helpers
@@ -58,6 +61,7 @@ lib/
   r2-client.ts                   Browser API helpers for /api/media/upload and /api/media/check
   filename.ts                    File naming from username / post code
   pagesource.ts                  Page-source parser (stories, posts, Reels, carousels)
+  snapchat.ts                    Snapchat profile URL validation and JSON-LD media parsing
   instagram/
     resilient.ts                 Primary extractor (crawler, embed and GraphQL strategies)
     direct.ts                    Fallback extractor, also used to refresh expired links

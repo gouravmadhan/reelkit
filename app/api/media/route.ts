@@ -2,13 +2,26 @@ import type { Filter, Sort } from "mongodb";
 import { ObjectId } from "mongodb";
 import { NextResponse } from "next/server";
 import { serializeMediaDocument } from "@/lib/media-serializer";
-import type { StoredMediaType } from "@/lib/media-types";
+import type {
+  MediaContentCategory,
+  MediaSourcePlatform,
+  StoredMediaType,
+} from "@/lib/media-types";
 import { getMediaCollection, isMongoConfigured, type MediaDocument } from "@/lib/mongodb";
 import { deleteObjectsFromR2, getR2ConfigStatus } from "@/lib/r2";
 
 export const runtime = "nodejs";
 
 const VALID_FILTERS = new Set(["all", "image", "video", "thumbnail"]);
+const VALID_SOURCES = new Set(["all", "instagram", "snapchat"]);
+const VALID_CATEGORIES = new Set([
+  "all",
+  "posts",
+  "current-stories",
+  "stories",
+  "spotlight",
+  "other",
+]);
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -17,6 +30,10 @@ function escapeRegex(value: string): string {
 function buildFilters(searchParams: URLSearchParams) {
   const typeParam = (searchParams.get("type") || "all").toLowerCase();
   const typeFilter = VALID_FILTERS.has(typeParam) ? typeParam : "all";
+  const sourceParam = (searchParams.get("source") || "all").toLowerCase();
+  const sourceFilter = VALID_SOURCES.has(sourceParam) ? sourceParam : "all";
+  const categoryParam = (searchParams.get("category") || "all").toLowerCase();
+  const categoryFilter = VALID_CATEGORIES.has(categoryParam) ? categoryParam : "all";
   const query = (searchParams.get("q") || "").trim().slice(0, 120);
 
   const searchFilter: Filter<MediaDocument> = {};
@@ -29,15 +46,26 @@ function buildFilters(searchParams: URLSearchParams) {
       { caption: regex },
       { mimeType: regex },
       { format: regex },
+      { sourcePlatform: regex },
+      { contentCategory: regex },
     ];
   }
 
-  const fullFilter: Filter<MediaDocument> = {
+  const baseFilter: Filter<MediaDocument> = {
     ...searchFilter,
+    ...(sourceFilter !== "all"
+      ? { sourcePlatform: sourceFilter as MediaSourcePlatform }
+      : {}),
+    ...(categoryFilter !== "all"
+      ? { contentCategory: categoryFilter as MediaContentCategory }
+      : {}),
+  };
+  const fullFilter: Filter<MediaDocument> = {
+    ...baseFilter,
     ...(typeFilter !== "all" ? { mediaType: typeFilter as StoredMediaType } : {}),
   };
 
-  return { typeFilter, searchFilter, fullFilter };
+  return { typeFilter, searchFilter, baseFilter, fullFilter };
 }
 
 export async function GET(request: Request) {
@@ -60,7 +88,7 @@ export async function GET(request: Request) {
     }
 
     const { searchParams } = new URL(request.url);
-    const { searchFilter, fullFilter } = buildFilters(searchParams);
+    const { baseFilter, fullFilter } = buildFilters(searchParams);
     const sortParam = searchParams.get("sort") || "newest";
     const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
     const limit = Math.min(
@@ -87,7 +115,7 @@ export async function GET(request: Request) {
       collection.countDocuments(fullFilter),
       collection
         .aggregate<{ _id: StoredMediaType; count: number }>([
-          { $match: searchFilter },
+          { $match: baseFilter },
           { $group: { _id: "$mediaType", count: { $sum: 1 } } },
         ])
         .toArray(),

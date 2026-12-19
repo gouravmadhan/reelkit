@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Reelkit — Instagram photo, video and Reel downloader",
+  title: "Reelkit — Instagram and Snapchat media extractor",
   description:
-    "Paste a public Instagram link and download its photos, videos, Reels, thumbnails and carousel images.",
+    "Extract Instagram and Snapchat photos, videos, stories, Spotlight media, and thumbnails.",
   applicationName: "Reelkit",
   robots: { index: false, follow: false },
 };

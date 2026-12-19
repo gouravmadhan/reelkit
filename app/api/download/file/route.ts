@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { extractInstagramMedia } from "@/lib/instagram/extract";
 import { sanitizeStem } from "@/lib/filename";
+import { isSnapchatMediaHost } from "@/lib/media-validation";
 
 export const maxDuration = 60;
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 function getExtension(contentType: string, url: string): string {
   const type = contentType.toLowerCase();
@@ -38,22 +41,39 @@ function isAllowedHost(hostname: string): boolean {
 
   return allowedHosts.some(
     (allowed) => host === allowed || host.endsWith(`.${allowed}`)
-  );
+  ) || isSnapchatMediaHost(host);
 }
 
 async function fetchMedia(mediaUrl: string): Promise<Response> {
-  return fetch(mediaUrl, {
-    method: "GET",
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
-      Accept: "*/*",
-      Referer: "https://www.instagram.com/",
-    },
-    redirect: "follow",
-    cache: "no-store",
-    signal: AbortSignal.timeout(90000),
-  });
+  let current = new URL(mediaUrl);
+  for (let redirects = 0; redirects <= 5; redirects += 1) {
+    const response = await fetch(current, {
+      method: "GET",
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
+        Accept: "*/*",
+        Referer: isSnapchatMediaHost(current.hostname)
+          ? "https://www.snapchat.com/"
+          : "https://www.instagram.com/",
+      },
+      redirect: "manual",
+      cache: "no-store",
+      signal: AbortSignal.timeout(90000),
+    });
+
+    if (!REDIRECT_STATUSES.has(response.status)) return response;
+    const location = response.headers.get("location");
+    if (!location) return response;
+    const destination = new URL(location, current);
+    if (destination.protocol !== "https:" || !isAllowedHost(destination.hostname)) {
+      await response.body?.cancel();
+      return new Response(null, { status: 502, statusText: "Invalid media redirect" });
+    }
+    await response.body?.cancel();
+    current = destination;
+  }
+  return new Response(null, { status: 502, statusText: "Too many media redirects" });
 }
 
 export async function GET(request: Request) {

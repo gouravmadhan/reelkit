@@ -27,11 +27,20 @@ export interface MediaDocument {
   itemIndex: number | null;
 }
 
+export interface SnapchatHistoryDocument {
+  _id?: ObjectId;
+  username: string;
+  usernameLower: string;
+  updatedAt: Date;
+}
+
 const COLLECTION_NAME = "media_items";
+const SNAPCHAT_HISTORY_COLLECTION_NAME = "snapchat_history";
 
 interface MongoGlobalCache {
   clientPromise?: Promise<MongoClient>;
   initializationPromise?: Promise<void>;
+  snapchatHistoryInitializationPromise?: Promise<void>;
 }
 
 const globalForMongo = globalThis as unknown as {
@@ -107,5 +116,28 @@ export async function getMediaCollection(): Promise<Collection<MediaDocument>> {
   }
 
   await cache.initializationPromise;
+  return collection;
+}
+
+export async function getSnapchatHistoryCollection(): Promise<
+  Collection<SnapchatHistoryDocument>
+> {
+  const db = await getMongoDb();
+  const collection = db.collection<SnapchatHistoryDocument>(
+    SNAPCHAT_HISTORY_COLLECTION_NAME
+  );
+  const cache = getCache();
+
+  if (!cache.snapchatHistoryInitializationPromise) {
+    cache.snapchatHistoryInitializationPromise = collection
+      .createIndex({ usernameLower: 1 }, { unique: true })
+      .then(() => undefined)
+      .catch((err) => {
+        cache.snapchatHistoryInitializationPromise = undefined;
+        throw err;
+      });
+  }
+
+  await cache.snapchatHistoryInitializationPromise;
   return collection;
 }

@@ -6,7 +6,7 @@ A web app for extracting and saving photos, videos, Reels, stories, Spotlight vi
 
 - **Paste link:** fetch a public post, Reel or video URL (no login). Share links such as `instagram.com/share/<code>` also work: the server requests the link without following the redirect, reads the `Location` header and continues with the real post address
 - **Paste page source:** open the link's `view-source:` version while logged in to Instagram, copy the page, paste it, and extract stories, posts, Reels and carousels, including accounts you follow. Parsing happens in your browser
-- **Snapchat profiles:** paste a Snapchat username, `snapchat.com/add/<username>`, or Snapchat `snapchat.com/t/<token>` short link to extract public profile metadata, current Stories, Spotlight videos, and Story Highlights from Snapchat's structured profile response. Categorized extraction history is kept in this browser
+- **Snapchat profiles:** paste a Snapchat username, `snapchat.com/add/<username>`, or Snapchat `snapchat.com/t/<token>` short link to extract public profile metadata, current Stories, Spotlight videos, and Story Highlights from Snapchat's structured profile response. Unique username-only extraction history is stored in MongoDB
 - Choose the quality of each video or photo from every version Instagram lists, or set highest/lowest for everything
 - Tagged accounts are listed and can be copied
 - Files are named after their post (for example `DgpZwj-EkIM-1.jpg`, `DgpZwj-EkIM-1-thumbnail.jpg`, or `username-code-1.mp4` when the username is known), so each post's downloads have distinct names

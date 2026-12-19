@@ -230,34 +230,113 @@ export default function SnapchatExtractor() {
   const [uploadedMap, setUploadedMap] = useState<Record<string, StoredMediaRecord>>({});
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    let active = true;
+    void (async () => {
       try {
-        const saved = window.localStorage.getItem(HISTORY_KEY);
-        if (saved) {
-          const parsed: unknown = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            const usernames = uniqueHistoryUsernames(parsed);
-            setHistory(usernames);
-            if (JSON.stringify(parsed) !== JSON.stringify(usernames)) {
-              window.localStorage.setItem(HISTORY_KEY, JSON.stringify(usernames));
-            }
-          }
+        const response = await fetch("/api/snapchat/history", { cache: "no-store" });
+        const data = (await response.json().catch(() => null)) as {
+          usernames?: unknown;
+          error?: string;
+        } | null;
+        if (!response.ok || !Array.isArray(data?.usernames)) {
+          throw new Error(data?.error || "Could not load Snapchat history from MongoDB.");
         }
-      } catch {
-        setHistoryError("Snapchat history could not be read from this browser.");
+
+        const savedUsernames = uniqueHistoryUsernames(data.usernames);
+        if (active) setHistory(savedUsernames);
+
+        const legacyValue = window.localStorage.getItem(HISTORY_KEY);
+        if (legacyValue) {
+          const legacyData: unknown = JSON.parse(legacyValue);
+          const legacyUsernames = Array.isArray(legacyData)
+            ? uniqueHistoryUsernames(legacyData)
+            : [];
+          if (legacyUsernames.length) {
+            const migrationResponse = await fetch("/api/snapchat/history", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                usernames: [...legacyUsernames, ...savedUsernames],
+              }),
+            });
+            const migrationData = (await migrationResponse.json().catch(() => null)) as {
+              usernames?: unknown;
+              error?: string;
+            } | null;
+            if (!migrationResponse.ok || !Array.isArray(migrationData?.usernames)) {
+              throw new Error(
+                migrationData?.error || "Could not migrate Snapchat history to MongoDB."
+              );
+            }
+            if (active) setHistory(uniqueHistoryUsernames(migrationData.usernames));
+          }
+          window.localStorage.removeItem(HISTORY_KEY);
+        }
+        if (active) setHistoryError("");
+      } catch (error) {
+        if (active) {
+          setHistoryError(
+            error instanceof Error
+              ? error.message
+              : "Snapchat history could not be loaded or migrated to MongoDB."
+          );
+        }
       }
-    }, 0);
-    return () => window.clearTimeout(timer);
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  function saveHistoryUsernames(values: unknown[]) {
-    const usernames = uniqueHistoryUsernames(values);
-    setHistory(usernames);
+  async function saveHistoryUsernames(username: string) {
     try {
-      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(usernames));
+      const response = await fetch("/api/snapchat/history", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        usernames?: unknown;
+        error?: string;
+      } | null;
+      if (!response.ok || !Array.isArray(data?.usernames)) {
+        throw new Error(data?.error || "Could not save Snapchat history to MongoDB.");
+      }
+      setHistory(uniqueHistoryUsernames(data.usernames));
       setHistoryError("");
-    } catch {
-      setHistoryError("Snapchat history could not be saved in this browser.");
+    } catch (error) {
+      setHistoryError(
+        error instanceof Error
+          ? error.message
+          : "Snapchat username could not be saved to MongoDB."
+      );
+    }
+  }
+
+  async function removeHistory(username?: string) {
+    try {
+      const response = await fetch("/api/snapchat/history", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(username ? { username } : { all: true }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        usernames?: unknown;
+        error?: string;
+      } | null;
+      if (!response.ok || !Array.isArray(data?.usernames)) {
+        throw new Error(data?.error || "Could not update Snapchat history in MongoDB.");
+      }
+      setHistory(uniqueHistoryUsernames(data.usernames));
+      setHistoryError("");
+      return true;
+    } catch (error) {
+      setHistoryError(
+        error instanceof Error
+          ? error.message
+          : "Could not update Snapchat history in MongoDB."
+      );
+      return false;
     }
   }
 
@@ -328,13 +407,7 @@ export default function SnapchatExtractor() {
           : `Profile found, but Snapchat exposed no downloadable media for @${extracted.username}.`
       );
       if (addToHistory) {
-        saveHistoryUsernames([
-          extracted.username,
-          ...history.filter(
-            (savedUsername) =>
-              savedUsername.toLowerCase() !== extracted.username.toLowerCase()
-          ),
-        ]);
+        await saveHistoryUsernames(extracted.username);
       }
     } catch (requestError) {
       setError(
@@ -357,17 +430,12 @@ export default function SnapchatExtractor() {
     void extractUsername(username, false);
   }
 
-  function deleteHistoryEntry(username: string) {
-    saveHistoryUsernames(
-      history.filter(
-        (savedUsername) => savedUsername.toLowerCase() !== username.toLowerCase()
-      )
-    );
+  async function deleteHistoryEntry(username: string) {
+    await removeHistory(username);
   }
 
-  function confirmDeleteHistory() {
-    saveHistoryUsernames([]);
-    setConfirmDeleteAll(false);
+  async function confirmDeleteHistory() {
+    if (await removeHistory()) setConfirmDeleteAll(false);
   }
 
   const filters: Array<{ id: MediaFilter; label: string }> = [
@@ -523,7 +591,7 @@ export default function SnapchatExtractor() {
           <div>
             <h2 className="font-display text-xl text-ink">Snapchat history</h2>
             <p className="mt-1 text-xs text-muted">
-              Usernames only. Select one to fetch fresh media; removing history never deletes uploaded R2 media.
+              Usernames only, saved in MongoDB. Select one to fetch fresh media; removing history never deletes uploaded R2 media.
             </p>
           </div>
           {history.length > 0 && (

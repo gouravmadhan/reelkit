@@ -220,6 +220,7 @@ export default function SnapchatExtractor() {
   const [input, setInput] = useState("");
   const [result, setResult] = useState<SnapchatExtractionResult | null>(null);
   const [history, setHistory] = useState<string[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [activeCategory, setActiveCategory] = useState<MediaContentCategory>("current-stories");
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [loading, setLoading] = useState(false);
@@ -281,6 +282,8 @@ export default function SnapchatExtractor() {
               : "Snapchat history could not be loaded or migrated to MongoDB."
           );
         }
+      } finally {
+        if (active) setHistoryLoading(false);
       }
     })();
     return () => {
@@ -627,7 +630,15 @@ export default function SnapchatExtractor() {
           </div>
         )}
 
-        {history.length ? (
+        {historyLoading ? (
+          <p role="status" className="mt-4 flex items-center gap-2 text-sm text-muted">
+            <span
+              aria-hidden="true"
+              className="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-accent"
+            />
+            Loading Snapchat history…
+          </p>
+        ) : history.length ? (
           <ul className="mt-4 divide-y divide-line">
             {history.map((username) => (
               <li key={username.toLowerCase()} className="flex items-center gap-2 py-2">
@@ -652,9 +663,9 @@ export default function SnapchatExtractor() {
               </li>
             ))}
           </ul>
-        ) : (
+        ) : !historyError ? (
           <p className="mt-4 text-sm text-muted">Your Snapchat extraction history will appear here.</p>
-        )}
+        ) : null}
       </section>
     </div>
   );

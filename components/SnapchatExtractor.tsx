@@ -430,6 +430,7 @@ export default function SnapchatExtractor() {
 
   function loadHistory(username: string) {
     setInput(username);
+    window.scrollTo({ top: 0, behavior: "smooth" });
     void extractUsername(username, false);
   }
 

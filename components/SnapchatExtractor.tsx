@@ -428,6 +428,23 @@ export default function SnapchatExtractor() {
     void extractUsername(input, true);
   }
 
+  async function handlePaste() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) setInput(text.trim());
+    } catch {
+      // Clipboard permission denied; the user can paste manually.
+    }
+  }
+
+  function handleClear() {
+    setInput("");
+    setResult(null);
+    setUploadedMap({});
+    setError("");
+    setNote("");
+  }
+
   function loadHistory(username: string) {
     setInput(username);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -472,8 +489,17 @@ export default function SnapchatExtractor() {
               onChange={(event) => setInput(event.target.value)}
               placeholder="Username, https://snapchat.com/add/username, or https://snapchat.com/t/…"
               disabled={loading}
-              className="h-14 w-full rounded-xl border border-line bg-canvas px-4 text-base text-ink placeholder:text-muted/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="h-14 w-full rounded-xl border border-line bg-canvas px-4 pr-20 text-base text-ink placeholder:text-muted/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             />
+            <button
+              type="button"
+              onClick={input ? handleClear : handlePaste}
+              disabled={loading}
+              aria-label={input ? "Clear Snapchat input and results" : "Paste Snapchat link"}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-3 py-2 text-sm font-medium text-accent hover:bg-accent/10 focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {input ? "Clear" : "Paste"}
+            </button>
           </div>
           <button
             type="submit"

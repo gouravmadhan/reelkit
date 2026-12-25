@@ -30,6 +30,9 @@ export default function SourceCard({
   onPick,
   uploadedMap,
   onUploaded,
+  selected,
+  onToggleSelected,
+  selectionDisabled,
 }: {
   item: SourceItem;
   number: number;
@@ -45,6 +48,9 @@ export default function SourceCard({
   onPick: (kind: "v" | "i", index: number) => void;
   uploadedMap: Record<string, StoredMediaRecord>;
   onUploaded: (lookupKey: string, record: StoredMediaRecord) => void;
+  selected: boolean;
+  onToggleSelected: () => void;
+  selectionDisabled: boolean;
 }) {
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState("");
@@ -72,6 +78,14 @@ export default function SourceCard({
   return (
     <article className="flex h-full flex-col overflow-hidden rounded-xl border border-line bg-paper">
       <div className="relative aspect-[4/5] w-full shrink-0 overflow-hidden bg-black/40">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={onToggleSelected}
+          aria-label={`Select ${video ? "video" : "photo"} ${number}`}
+          disabled={selectionDisabled}
+          className="absolute left-3 top-14 z-10 h-5 w-5 cursor-pointer accent-accent disabled:cursor-not-allowed"
+        />
         {video ? (
           <video
             key={video.url}

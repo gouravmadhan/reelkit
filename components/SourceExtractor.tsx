@@ -2,10 +2,11 @@
 
 import JSZip from "jszip";
 import { useEffect, useMemo, useState } from "react";
+import BulkR2UploadBar, { type BulkUploadItem } from "@/components/BulkR2UploadBar";
 import SourceCard from "@/components/SourceCard";
 import { fileStem } from "@/lib/filename";
 import { fetchVerified, saveBlob } from "@/lib/media";
-import type { StoredMediaRecord, StoredMediaType } from "@/lib/media-types";
+import type { MediaContentCategory, StoredMediaRecord, StoredMediaType } from "@/lib/media-types";
 import { expiryOf, parseMedia, shortcodeOf, type ParseResult } from "@/lib/pagesource";
 import { checkUploadedMedia } from "@/lib/r2-client";
 
@@ -27,6 +28,8 @@ export default function SourceExtractor({
   const [choice, setChoice] = useState<Record<string, number>>({});
   const [zipping, setZipping] = useState(false);
   const [uploadedMap, setUploadedMap] = useState<Record<string, StoredMediaRecord>>({});
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkUploading, setBulkUploading] = useState(false);
 
   const viewSource = useMemo(() => {
     const t = link.trim().replace(/^view-source:/i, "");
@@ -42,6 +45,7 @@ export default function SourceExtractor({
     setError("");
     setNote("");
     setChoice({});
+    setSelectedIds(new Set());
     const parsed = parseMedia(input, shortcodeOf(link));
     setResult(parsed);
     if (!parsed.items.length) {
@@ -102,6 +106,60 @@ export default function SourceExtractor({
       }),
     [items, choice, quality]
   );
+  const visible = rows.filter((r) => (filter === "video" ? r.video : filter === "image" ? !r.video && r.image : true));
+
+  const sourceUrl = /^https?:\/\//i.test(link.trim()) ? link.trim() : undefined;
+  const contentCategory: MediaContentCategory = /instagram\.com\/stories\//i.test(link)
+    ? "stories"
+    : /instagram\.com\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\//i.test(link)
+      ? "posts"
+      : "other";
+  const bulkItems: BulkUploadItem[] = rows.flatMap((row, index) => {
+    const media = row.video || row.image;
+    if (!media) return [];
+    const mediaType = row.video ? "video" : "image";
+    const stem = stemOf(row.item);
+    const filename = `${stem}-${index + 1}.${mediaType === "video" ? "mp4" : "jpg"}`;
+    return [
+      {
+        id: String(index),
+        label: filename,
+        target: {
+          mediaUrl: media.url,
+          mediaType,
+          filename,
+          sourceUrl,
+          index,
+          postCode: result?.code || undefined,
+          username: row.item.user || result?.user || undefined,
+          sourcePlatform: "instagram",
+          contentCategory,
+          width: media.width,
+          height: media.height,
+        },
+      },
+    ];
+  });
+  const selectedItems = bulkItems.filter((item) => selectedIds.has(item.id));
+  const visibleIds = new Set(visible.map((row) => String(rows.indexOf(row))));
+  const visibleBulkItems = bulkItems.filter((item) => visibleIds.has(item.id));
+
+  function toggleSelected(id: string) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleVisibleSelection(ids: string[], selected: boolean) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      ids.forEach((id) => (selected ? next.add(id) : next.delete(id)));
+      return next;
+    });
+  }
 
   useEffect(() => {
     const checkList: Array<{ mediaUrl: string; mediaType: StoredMediaType }> = [];
@@ -124,8 +182,6 @@ export default function SourceExtractor({
       active = false;
     };
   }, [rows]);
-
-  const visible = rows.filter((r) => (filter === "video" ? r.video : filter === "image" ? !r.video && r.image : true));
 
   async function downloadAll() {
     setZipping(true);
@@ -240,6 +296,7 @@ export default function SourceExtractor({
                 onClick={() => {
                   setSource("");
                   setResult(null);
+                  setSelectedIds(new Set());
                   setError("");
                   setNote("");
                 }}
@@ -365,6 +422,9 @@ export default function SourceExtractor({
                   videoPick={r.vPick}
                   imagePick={r.iPick}
                   onPick={(kind, index) => setChoice((c) => ({ ...c, [`${i}:${kind}`]: index }))}
+                  selected={selectedIds.has(String(i))}
+                  onToggleSelected={() => toggleSelected(String(i))}
+                  selectionDisabled={bulkUploading}
                   uploadedMap={uploadedMap}
                   onUploaded={(key, record) =>
                     setUploadedMap((prev) => ({ ...prev, [key]: record }))
@@ -377,6 +437,18 @@ export default function SourceExtractor({
             If a preview won&rsquo;t play, Instagram only allows its videos in a tab of their own; the download buttons
             still work. Every version Instagram lists for an item is in its quality menu.
           </p>
+          <BulkR2UploadBar
+            visibleItems={visibleBulkItems}
+            selectedItems={selectedItems}
+            selectedIds={selectedIds}
+            uploadedMap={uploadedMap}
+            onToggleVisibleSelection={toggleVisibleSelection}
+            onClearSelection={() => setSelectedIds(new Set())}
+            onUploaded={(key, record) =>
+              setUploadedMap((previous) => ({ ...previous, [key]: record }))
+            }
+            onUploadingChange={setBulkUploading}
+          />
         </section>
       )}
     </div>

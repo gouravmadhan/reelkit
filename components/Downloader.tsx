@@ -3,6 +3,7 @@
 import JSZip from "jszip";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import BulkR2UploadBar, { type BulkUploadItem } from "@/components/BulkR2UploadBar";
 import MediaCard from "@/components/MediaCard";
 import { stemFromUrl } from "@/lib/filename";
 import {
@@ -44,6 +45,8 @@ export default function Downloader({
   const [stem, setStem] = useState("reelkit");
   const [postCode, setPostCode] = useState<string | undefined>(undefined);
   const [uploadedMap, setUploadedMap] = useState<Record<string, StoredMediaRecord>>({});
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkUploading, setBulkUploading] = useState(false);
 
   useEffect(() => {
     if (!loading) return;
@@ -59,6 +62,7 @@ export default function Downloader({
     setError("");
     setSuccess("");
     setMedia([]);
+    setSelectedIds(new Set());
 
     const trimmed = url.trim();
     if (!trimmed) {
@@ -153,10 +157,58 @@ export default function Downloader({
   function handleClear() {
     setUrl("");
     setMedia([]);
+    setSelectedIds(new Set());
     setUploadedMap({});
     setPostCode(undefined);
     setError("");
     setSuccess("");
+  }
+
+  const bulkItems: BulkUploadItem[] = media.flatMap((item, index) => {
+    const mediaUrl = mediaUrlOf(item);
+    if (!mediaUrl) return [];
+    const mediaType = item.type === "video" ? "video" : "image";
+    const filename = `${stem}-${index + 1}.${mediaType === "video" ? "mp4" : "jpg"}`;
+    const sourceUrl = item.source_url || url;
+    const username = sourceUrl.match(/instagram\.com\/([\w.]+)\/(?:p|reel|reels|tv)\//i)?.[1];
+    return [
+      {
+        id: String(index),
+        label: filename,
+        target: {
+          mediaUrl,
+          mediaType,
+          filename,
+          sourceUrl,
+          index,
+          postCode,
+          username,
+          caption: item.caption,
+          sourcePlatform: "instagram",
+          contentCategory: "posts",
+          width: item.width,
+          height: item.height,
+        },
+      },
+    ];
+  });
+  const selectedItems = bulkItems.filter((item) => selectedIds.has(item.id));
+
+  function toggleSelected(id: string) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleVisibleSelection(ids: string[], selected: boolean) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      ids.forEach((id) => (selected ? next.add(id) : next.delete(id)));
+      return next;
+    });
   }
 
   async function downloadAll() {
@@ -287,6 +339,9 @@ export default function Downloader({
                 total={media.length}
                 stem={stem}
                 postCode={postCode}
+                selected={selectedIds.has(String(index))}
+                onToggleSelected={() => toggleSelected(String(index))}
+                selectionDisabled={bulkUploading}
                 uploadedMap={uploadedMap}
                 onUploaded={(key, record) =>
                   setUploadedMap((prev) => ({ ...prev, [key]: record }))
@@ -294,6 +349,18 @@ export default function Downloader({
               />
             ))}
           </div>
+          <BulkR2UploadBar
+            visibleItems={bulkItems}
+            selectedItems={selectedItems}
+            selectedIds={selectedIds}
+            uploadedMap={uploadedMap}
+            onToggleVisibleSelection={toggleVisibleSelection}
+            onClearSelection={() => setSelectedIds(new Set())}
+            onUploaded={(key, record) =>
+              setUploadedMap((previous) => ({ ...previous, [key]: record }))
+            }
+            onUploadingChange={setBulkUploading}
+          />
         </section>
       )}
     </div>

@@ -11,7 +11,7 @@ A web app for extracting and saving photos, videos, Reels, stories, Spotlight vi
 - Tagged accounts are listed and can be copied
 - Files are named after their post (for example `DgpZwj-EkIM-1.jpg`, `DgpZwj-EkIM-1-thumbnail.jpg`, or `username-code-1.mp4` when the username is known), so each post's downloads have distinct names
 - Download individual photos, videos, Reels, and thumbnails, or download carousels as a ZIP
-- **Upload directly to Cloudflare R2:** independent **Upload Image to R2**, **Upload Video to R2**, and **Upload Thumbnail to R2** actions stream original media directly from Instagram or Snapchat CDN to R2 without downloading files to your device
+- **Upload directly to Cloudflare R2:** select multiple Instagram or Snapchat images and videos and upload them together, with per-item progress and results. Instagram video thumbnails and Snapchat thumbnails remain independent manual uploads
 - **Duplicate detection:** automatically detects media already stored in R2 and prevents redundant uploads
 - **Media Library (`/library`):** upload multiple photos and videos from your device, browse, preview, search, filter by source, category, or media type, sort, download directly from R2, or delete items from both R2 and MongoDB
 - Loading, error and success feedback; responsive across desktop, tablet and mobile
@@ -46,6 +46,7 @@ components/
   Workspace.tsx                  Tabs: Paste link / Paste page source
   Downloader.tsx                 Link fetch flow, results, ZIP
   MediaCard.tsx                  Card for link-fetched media + R2 upload actions
+  BulkR2UploadBar.tsx            Shared media selection and bulk R2 upload actions
   SourceExtractor.tsx            Page-source flow, quality choice, tagged accounts, ZIP
   SourceCard.tsx                 Card for page-source media + R2 upload actions
   R2UploadActions.tsx            Independent R2 upload controls & status indicator

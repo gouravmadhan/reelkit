@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import BulkR2UploadBar, { type BulkUploadItem } from "@/components/BulkR2UploadBar";
 import R2UploadActions from "@/components/R2UploadActions";
 import { fetchVerified, saveBlob } from "@/lib/media";
 import { checkUploadedMedia } from "@/lib/r2-client";
@@ -26,6 +27,10 @@ const CATEGORY_LABELS: Record<MediaContentCategory, string> = {
   spotlight: "Spotlight",
   other: "Other",
 };
+
+function snapchatMediaKey(item: SnapchatMediaItem): string {
+  return `${item.category}:${item.mediaUrl}`;
+}
 
 function historyUsername(value: unknown): string | null {
   let username: unknown = value;
@@ -62,12 +67,18 @@ function SnapchatMediaCard({
   result,
   uploadedMap,
   onUploaded,
+  selected,
+  onToggleSelected,
+  selectionDisabled,
 }: {
   item: SnapchatMediaItem;
   index: number;
   result: SnapchatExtractionResult;
   uploadedMap: Record<string, StoredMediaRecord>;
   onUploaded: (key: string, record: StoredMediaRecord) => void;
+  selected: boolean;
+  onToggleSelected: () => void;
+  selectionDisabled: boolean;
 }) {
   const [downloading, setDownloading] = useState<DownloadKind>(null);
   const [downloadError, setDownloadError] = useState("");
@@ -119,6 +130,14 @@ function SnapchatMediaCard({
   return (
     <article className="flex h-full flex-col overflow-hidden rounded-xl border border-line bg-paper">
       <div className="relative aspect-[4/5] w-full shrink-0 overflow-hidden bg-black/40">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={onToggleSelected}
+          aria-label={`Select ${item.mediaType} ${item.title}`}
+          disabled={selectionDisabled}
+          className="absolute left-3 top-14 z-10 h-5 w-5 cursor-pointer accent-accent disabled:cursor-not-allowed"
+        />
         {item.mediaType === "video" ? (
           <video
             src={item.mediaUrl}
@@ -229,6 +248,8 @@ export default function SnapchatExtractor() {
   const [historyError, setHistoryError] = useState("");
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [uploadedMap, setUploadedMap] = useState<Record<string, StoredMediaRecord>>({});
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkUploading, setBulkUploading] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -368,7 +389,49 @@ export default function SnapchatExtractor() {
     [result, activeCategory]
   );
   const visibleItems = categoryItems.filter((item) => filter === "all" || item.mediaType === filter);
+  const bulkItems: BulkUploadItem[] = result ? result.items.map((item, index): BulkUploadItem => {
+    const extension = item.encodingFormat?.split("/").pop()?.replace(/[^a-z0-9]/gi, "") ||
+      (item.mediaType === "video" ? "mp4" : "jpg");
+    const filename = `${result.username}-${item.id}.${extension}`.replace(/[^A-Za-z0-9._-]+/g, "_");
+    return {
+      id: snapchatMediaKey(item),
+      label: filename,
+      target: {
+        mediaUrl: item.mediaUrl,
+        mediaType: item.mediaType,
+        filename,
+        sourceUrl: result.profileUrl,
+        index,
+        username: result!.username,
+        caption: item.description || undefined,
+        sourcePlatform: "snapchat",
+        contentCategory: item.category,
+      },
+    };
+  }) : [];
+  const selectedItems = bulkItems.filter((item) => selectedIds.has(item.id));
+  const visibleIds = new Set(visibleItems.map(snapchatMediaKey));
+  const visibleBulkItems = bulkItems.filter((item) => visibleIds.has(item.id));
+
+  function toggleSelected(id: string) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleVisibleSelection(ids: string[], selected: boolean) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      ids.forEach((id) => (selected ? next.add(id) : next.delete(id)));
+      return next;
+    });
+  }
+
   const categories: MediaContentCategory[] = [
+    "posts",
     "current-stories",
     "stories",
     "spotlight",
@@ -380,6 +443,7 @@ export default function SnapchatExtractor() {
     setError("");
     setNote("");
     setResult(null);
+    setSelectedIds(new Set());
     setUploadedMap({});
     setLoading(true);
 
@@ -402,6 +466,7 @@ export default function SnapchatExtractor() {
       const extracted = data.result;
       setInput(extracted.username);
       setResult(extracted);
+      setSelectedIds(new Set());
       setActiveCategory("current-stories");
       setFilter("all");
       setNote(
@@ -440,6 +505,7 @@ export default function SnapchatExtractor() {
   function handleClear() {
     setInput("");
     setResult(null);
+    setSelectedIds(new Set());
     setUploadedMap({});
     setError("");
     setNote("");
@@ -597,10 +663,13 @@ export default function SnapchatExtractor() {
             <div className="mt-4 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {visibleItems.map((item) => (
                 <SnapchatMediaCard
-                  key={`${item.mediaUrl}-${item.category}`}
+                  key={snapchatMediaKey(item)}
                   item={item}
                   index={result.items.indexOf(item)}
                   result={result}
+                  selected={selectedIds.has(snapchatMediaKey(item))}
+                  onToggleSelected={() => toggleSelected(snapchatMediaKey(item))}
+                  selectionDisabled={bulkUploading}
                   uploadedMap={uploadedMap}
                   onUploaded={(key, record) =>
                     setUploadedMap((previous) => ({ ...previous, [key]: record }))
@@ -613,6 +682,18 @@ export default function SnapchatExtractor() {
               No {filter === "all" ? "media" : `${filter === "image" ? "images" : "videos"}`} found in {CATEGORY_LABELS[activeCategory]}.
             </p>
           )}
+          <BulkR2UploadBar
+            visibleItems={visibleBulkItems}
+            selectedItems={selectedItems}
+            selectedIds={selectedIds}
+            uploadedMap={uploadedMap}
+            onToggleVisibleSelection={toggleVisibleSelection}
+            onClearSelection={() => setSelectedIds(new Set())}
+            onUploaded={(key, record) =>
+              setUploadedMap((previous) => ({ ...previous, [key]: record }))
+            }
+            onUploadingChange={setBulkUploading}
+          />
         </section>
       )}
 

@@ -678,6 +678,25 @@ export default function MediaLibrary() {
   }
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pageNumbers =
+    totalPages <= 10
+      ? Array.from({ length: totalPages }, (_, index) => index + 1)
+      : [
+          1,
+          ...(page > 2 ? [page - 1] : []),
+          ...(page > 1 && page < totalPages ? [page] : []),
+          ...(page < totalPages - 1 ? [page + 1] : []),
+          totalPages,
+        ].filter((pageNumber, index, pages) => pages.indexOf(pageNumber) === index);
+
+  function goToPage(nextPage: number) {
+    const targetPage = Math.min(totalPages, Math.max(1, nextPage));
+    if (targetPage === page) return;
+
+    setError("");
+    setLoading(true);
+    setPage(targetPage);
+  }
 
   const scopeLabel =
     typeFilter === "image"
@@ -1262,19 +1281,71 @@ export default function MediaLibrary() {
           </div>
 
           {totalPages > 1 && (
-            <div className="mt-8 flex items-center justify-between gap-3 border-t border-line pt-4">
-              <p className="text-sm text-muted">
+            <div className="mt-8 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-center text-sm text-muted sm:text-left">
                 Page {page} of {totalPages} ({total} items)
               </p>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <nav aria-label="Media pages" className="flex items-center gap-1">
+                  {pageNumbers.map((pageNumber, index) => (
+                    <span key={pageNumber} className="flex items-center gap-1">
+                      {index > 0 && pageNumber - pageNumbers[index - 1] > 1 && (
+                        <span aria-hidden="true" className="px-1 text-sm text-muted">
+                          …
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        aria-current={pageNumber === page ? "page" : undefined}
+                        aria-label={`Page ${pageNumber}`}
+                        disabled={loading}
+                        onClick={() => goToPage(pageNumber)}
+                        className={`h-9 min-w-9 rounded-lg border px-2 text-sm font-medium ${
+                          pageNumber === page
+                            ? "border-accent bg-accent/15 text-ink"
+                            : "border-line text-muted hover:text-ink"
+                        } disabled:cursor-not-allowed disabled:opacity-50`}
+                      >
+                        {pageNumber}
+                      </button>
+                    </span>
+                  ))}
+                </nav>
+                <form
+                  aria-label="Go to a specific media page"
+                  className="flex items-center gap-1.5"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const formData = new FormData(event.currentTarget);
+                    goToPage(Number(formData.get("page")));
+                  }}
+                >
+                  <label htmlFor="media-page-jump" className="sr-only">
+                    Go to page
+                  </label>
+                  <input
+                    key={page}
+                    id="media-page-jump"
+                    name="page"
+                    type="number"
+                    min={1}
+                    max={totalPages}
+                    step={1}
+                    required
+                    defaultValue={page}
+                    disabled={loading}
+                    className="h-9 w-16 rounded-lg border border-line bg-canvas px-2 text-center text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  />
+                  <button type="submit" disabled={loading} className="btn-secondary">
+                    Go
+                  </button>
+                </form>
+              </div>
+              <div className="flex justify-center gap-2">
                 <button
                   type="button"
                   disabled={page <= 1 || loading}
-                  onClick={() => {
-                    setError("");
-                    setLoading(true);
-                    setPage((p) => Math.max(1, p - 1));
-                  }}
+                  onClick={() => goToPage(page - 1)}
                   className="btn-secondary"
                 >
                   Previous
@@ -1282,11 +1353,7 @@ export default function MediaLibrary() {
                 <button
                   type="button"
                   disabled={page >= totalPages || loading}
-                  onClick={() => {
-                    setError("");
-                    setLoading(true);
-                    setPage((p) => Math.min(totalPages, p + 1));
-                  }}
+                  onClick={() => goToPage(page + 1)}
                   className="btn-secondary"
                 >
                   Next

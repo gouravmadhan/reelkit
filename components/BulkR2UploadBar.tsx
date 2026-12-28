@@ -50,8 +50,15 @@ export default function BulkR2UploadBar({
   const [progress, setProgress] = useState<{ completed: number; total: number; current: string } | null>(null);
   const [statuses, setStatuses] = useState<Record<string, ItemStatus>>({});
   const [statusItems, setStatusItems] = useState<BulkUploadItem[]>([]);
-  const [summary, setSummary] = useState("");
+  const [completion, setCompletion] = useState<{
+    selectionKey: string;
+    succeeded: number;
+    failed: number;
+  } | null>(null);
 
+  const selectionKey = selectedItems.map((item) => item.id).join(",");
+  const currentCompletion =
+    completion?.selectionKey === selectionKey ? completion : null;
   const allVisibleSelected =
     visibleItems.length > 0 && visibleItems.every((item) => selectedIds.has(item.id));
 
@@ -60,7 +67,7 @@ export default function BulkR2UploadBar({
     setProgress(null);
     setStatuses({});
     setStatusItems([]);
-    setSummary("");
+    setCompletion(null);
   }
 
   async function uploadSelected() {
@@ -72,7 +79,7 @@ export default function BulkR2UploadBar({
     setProgress({ completed: 0, total: items.length, current: "" });
     setStatuses({});
     setStatusItems(items);
-    setSummary("");
+    setCompletion(null);
 
     let uploadedCount = 0;
     let alreadyStoredCount = 0;
@@ -129,9 +136,11 @@ export default function BulkR2UploadBar({
         setProgress({ completed, total: items.length, current: "" });
       }
 
-      setSummary(
-        `Upload complete: ${uploadedCount} uploaded, ${alreadyStoredCount} already in R2, ${failedCount} failed.`
-      );
+      setCompletion({
+        selectionKey: items.map((item) => item.id).join(","),
+        succeeded: uploadedCount + alreadyStoredCount,
+        failed: failedCount,
+      });
     } finally {
       setUploading(false);
       onUploadingChange(false);
@@ -190,15 +199,25 @@ export default function BulkR2UploadBar({
             aria-label="Bulk upload progress"
             className="h-2 w-full accent-accent"
           />
-          {uploading && progress.current && (
+          {uploading && progress.current ? (
             <p role="status" className="mt-1 truncate text-xs text-muted">
               Uploading {Math.min(progress.completed + 1, progress.total)} of {progress.total}: {progress.current}
             </p>
-          )}
+          ) : currentCompletion ? (
+            <p
+              role={currentCompletion.failed ? "alert" : "status"}
+              className={`mt-1 text-sm ${
+                currentCompletion.failed ? "text-danger" : "text-ok"
+              }`}
+            >
+              {currentCompletion.failed
+                ? `${currentCompletion.succeeded} succeeded, ${currentCompletion.failed} failed`
+                : `${currentCompletion.succeeded} upload${currentCompletion.succeeded === 1 ? "" : "s"} successful`}
+            </p>
+          ) : null}
         </div>
       )}
 
-      {summary && <p role="status" className="mt-2 text-sm text-ink">{summary}</p>}
       {statusItems.length > 0 && (
         <ul aria-live="polite" className="mt-2 max-h-32 space-y-1 overflow-y-auto text-xs">
           {statusItems.map((item) => {

@@ -1121,6 +1121,7 @@ export default function MediaLibrary() {
           <div className="mt-4 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((item) => {
               const isVideo = item.mediaType === "video";
+              const isSelected = selectedItems.some((selected) => selected.id === item.id);
               const isConfirming = confirmDeleteId === item.id;
               const isDeleting = deletingId === item.id;
               const uploadedDate = new Date(item.uploadedAt).toLocaleString(undefined, {
@@ -1136,7 +1137,7 @@ export default function MediaLibrary() {
                   <div className="relative aspect-[4/5] w-full shrink-0 overflow-hidden bg-black/40">
                     <input
                       type="checkbox"
-                      checked={selectedItems.some((selected) => selected.id === item.id)}
+                      checked={isSelected}
                       onChange={() => toggleSelectedItem(item)}
                       aria-label={`Select ${item.originalFilename}`}
                       disabled={mediaActionInProgress}
@@ -1153,9 +1154,11 @@ export default function MediaLibrary() {
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setPreviewItem(item)}
-                        className="block h-full w-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        aria-label={`Preview ${item.originalFilename}`}
+                        onClick={() => toggleSelectedItem(item)}
+                        disabled={mediaActionInProgress}
+                        className="block h-full w-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed"
+                        aria-label={`${isSelected ? "Deselect" : "Select"} ${item.originalFilename}`}
+                        aria-pressed={isSelected}
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img

@@ -143,14 +143,23 @@ export default function MediaCard({
             className="h-full w-full object-contain"
           />
         ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={item.thumbnail || mediaUrl}
-            alt={`Instagram photo ${index + 1}`}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            className="h-full w-full object-contain"
-          />
+          <button
+            type="button"
+            onClick={onToggleSelected}
+            disabled={selectionDisabled}
+            aria-label={`${selected ? "Deselect" : "Select"} photo ${index + 1}`}
+            aria-pressed={selected}
+            className="h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-not-allowed"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={item.thumbnail || mediaUrl}
+              alt={`Instagram photo ${index + 1}`}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-contain"
+            />
+          </button>
         )}
         <span className="absolute left-2 top-2 rounded-md bg-ink px-2 py-1 text-xs font-medium text-paper">
           {isVideo ? "Video" : "Photo"}

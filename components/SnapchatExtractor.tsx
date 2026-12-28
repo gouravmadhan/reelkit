@@ -239,6 +239,7 @@ export default function SnapchatExtractor() {
   const [input, setInput] = useState("");
   const [result, setResult] = useState<SnapchatExtractionResult | null>(null);
   const [history, setHistory] = useState<string[]>([]);
+  const [historySearch, setHistorySearch] = useState("");
   const [historyLoading, setHistoryLoading] = useState(true);
   const [activeCategory, setActiveCategory] = useState<MediaContentCategory>("current-stories");
   const [filter, setFilter] = useState<MediaFilter>("all");
@@ -530,6 +531,10 @@ export default function SnapchatExtractor() {
     { id: "image", label: "Images" },
     { id: "video", label: "Videos" },
   ];
+  const historyQuery = historySearch.trim().replace(/^@/, "").toLowerCase();
+  const filteredHistory = history
+    .filter((username) => username.toLowerCase().includes(historyQuery))
+    .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: "base" }));
 
   return (
     <div className="w-full">
@@ -747,30 +752,49 @@ export default function SnapchatExtractor() {
             Loading Snapchat history…
           </p>
         ) : history.length ? (
-          <ul className="mt-4 divide-y divide-line">
-            {history.map((username) => (
-              <li key={username.toLowerCase()} className="flex items-center gap-2 py-2">
-                <button
-                  type="button"
-                  onClick={() => loadHistory(username)}
-                  disabled={loading}
-                  className="min-w-0 flex-1 rounded-lg px-3 py-2 text-left hover:bg-canvas/70 focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  <span className="block truncate text-sm font-semibold text-ink">@{username}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => deleteHistoryEntry(username)}
-                  disabled={loading}
-                  aria-label={`Delete history entry for ${username}`}
-                  title="Delete this history entry"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg text-muted hover:bg-danger/10 hover:text-danger focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
+          <>
+            <label htmlFor="snapchat-history-search" className="sr-only">
+              Search Snapchat history
+            </label>
+            <input
+              id="snapchat-history-search"
+              type="search"
+              value={historySearch}
+              onChange={(event) => setHistorySearch(event.target.value)}
+              placeholder="Search usernames…"
+              className="mt-4 h-11 w-full rounded-xl border border-line bg-canvas px-4 text-sm text-ink placeholder:text-muted/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            />
+            {filteredHistory.length ? (
+              <ul className="mt-2 divide-y divide-line">
+                {filteredHistory.map((username) => (
+                  <li key={username.toLowerCase()} className="flex items-center gap-2 py-2">
+                    <button
+                      type="button"
+                      onClick={() => loadHistory(username)}
+                      disabled={loading}
+                      className="min-w-0 flex-1 rounded-lg px-3 py-2 text-left hover:bg-canvas/70 focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      <span className="block truncate text-sm font-semibold text-ink">@{username}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteHistoryEntry(username)}
+                      disabled={loading}
+                      aria-label={`Delete history entry for ${username}`}
+                      title="Delete this history entry"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg text-muted hover:bg-danger/10 hover:text-danger focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-4 text-sm text-muted">
+                No Snapchat history entries match “{historySearch.trim()}”.
+              </p>
+            )}
+          </>
         ) : !historyError ? (
           <p className="mt-4 text-sm text-muted">Your Snapchat extraction history will appear here.</p>
         ) : null}

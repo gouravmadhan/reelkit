@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import R2UploadActions from "@/components/R2UploadActions";
 import {
   buildDownloadEndpoint,
@@ -10,6 +11,7 @@ import {
   type MediaItem,
 } from "@/lib/media";
 import { formatBytes, type StoredMediaRecord } from "@/lib/media-types";
+import { SessionExpiredError, uploadLookupKey, uploadMediaToR2 } from "@/lib/r2-client";
 
 type Busy = "media" | "thumbnail" | null;
 
@@ -36,15 +38,64 @@ export default function MediaCard({
   onToggleSelected: () => void;
   selectionDisabled: boolean;
 }) {
+  const router = useRouter();
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
+  const [previewingThumbnail, setPreviewingThumbnail] = useState(false);
+  const [thumbnailUploading, setThumbnailUploading] = useState(false);
+  const [thumbnailUploadError, setThumbnailUploadError] = useState("");
+
+  useEffect(() => {
+    if (!previewingThumbnail) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewingThumbnail(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewingThumbnail]);
 
   const mediaUrl = mediaUrlOf(item);
   if (!mediaUrl) return null;
 
   const isVideo = item.type === "video";
   const hasThumb = isVideo && Boolean(item.thumbnail);
+  const thumbnailKey = item.thumbnail
+    ? uploadLookupKey("thumbnail", item.thumbnail)
+    : "";
+  const thumbnailUploaded = Boolean(thumbnailKey && uploadedMap[thumbnailKey]);
+
+  async function uploadThumbnail() {
+    if (!item.thumbnail || thumbnailUploading || thumbnailUploaded) return;
+    setThumbnailUploading(true);
+    setThumbnailUploadError("");
+    try {
+      const result = await uploadMediaToR2({
+        mediaUrl: item.thumbnail,
+        mediaType: "thumbnail",
+        sourceUrl: item.source_url,
+        index,
+        filename: `${stem}-${index + 1}-thumbnail.jpg`,
+        postCode,
+        caption: item.caption,
+        sourcePlatform: "instagram",
+      });
+      onUploaded(uploadLookupKey("thumbnail", item.thumbnail), result.item);
+    } catch (uploadError) {
+      if (uploadError instanceof SessionExpiredError) {
+        router.replace("/login");
+        router.refresh();
+        return;
+      }
+      setThumbnailUploadError(
+        uploadError instanceof Error
+          ? uploadError.message
+          : "Upload to R2 failed. Please try again."
+      );
+    } finally {
+      setThumbnailUploading(false);
+    }
+  }
 
   async function run(kind: Exclude<Busy, null>) {
     setBusy(kind);
@@ -137,6 +188,15 @@ export default function MediaCard({
             </button>
           )}
         </div>
+        {hasThumb && (
+          <button
+            type="button"
+            onClick={() => setPreviewingThumbnail(true)}
+            className="btn-secondary w-full"
+          >
+            Preview thumbnail
+          </button>
+        )}
 
         <R2UploadActions
           primary={{
@@ -182,6 +242,100 @@ export default function MediaCard({
           )}
         </div>
       </div>
+      {previewingThumbnail && item.thumbnail && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview thumbnail for video ${index + 1}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setPreviewingThumbnail(false)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-paper"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+              <p className="truncate text-sm font-semibold text-ink">
+                Video thumbnail {total > 1 ? `${index + 1}/${total}` : ""}
+              </p>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void uploadThumbnail()}
+                  disabled={thumbnailUploading || thumbnailUploaded}
+                  aria-label={
+                    thumbnailUploading
+                      ? "Uploading thumbnail to Cloudflare R2"
+                      : thumbnailUploaded
+                        ? "Thumbnail already uploaded to Cloudflare R2"
+                        : "Upload thumbnail to Cloudflare R2"
+                  }
+                  title={
+                    thumbnailUploading
+                      ? "Uploading to Cloudflare R2"
+                      : thumbnailUploaded
+                        ? "Thumbnail in R2"
+                        : "Upload thumbnail to R2"
+                  }
+                  className={`btn-secondary flex h-9 w-9 items-center justify-center p-0 ${
+                    thumbnailUploaded
+                      ? "border-ok/40 bg-ok/10 text-ok opacity-100! cursor-default!"
+                      : ""
+                  }`}
+                >
+                  {thumbnailUploaded ? (
+                    "✓"
+                  ) : (
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      className={`h-5 w-5 ${thumbnailUploading ? "animate-pulse" : ""}`}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M12 15V3m0 0L7 8m5-5 5 5M4 16v4h16v-4"
+                      />
+                    </svg>
+                  )}
+                </button>
+                <a
+                  href={item.thumbnail}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary min-h-9 px-3 text-xs sm:text-sm"
+                >
+                  Open tab
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewingThumbnail(false)}
+                  className="btn-secondary min-h-9 px-3 text-xs sm:text-sm"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            {thumbnailUploadError && (
+              <p role="alert" className="border-b border-line px-4 py-2 text-sm text-danger">
+                {thumbnailUploadError}
+              </p>
+            )}
+            <div className="flex flex-1 items-center justify-center overflow-auto bg-black/60 p-4">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={item.thumbnail}
+                alt={`Instagram video thumbnail ${index + 1}`}
+                referrerPolicy="no-referrer"
+                className="max-h-[72vh] w-auto max-w-full rounded-lg object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </article>
   );
 }

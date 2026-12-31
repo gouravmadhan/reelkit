@@ -5,7 +5,8 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
-        source: "/:path((?!api/|_next/|icon\\.svg|library(?:/|$)|login(?:/|$)).+)",
+        source:
+          "/:path((?!api/|_next/|icon\\.svg|icon-192\\.png|icon-512\\.png|manifest\\.webmanifest|library(?:/|$)|login(?:/|$)).+)",
         destination: "/",
         permanent: false,
       },

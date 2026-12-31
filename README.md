@@ -16,6 +16,8 @@ A web app for extracting and saving photos, videos, Reels, stories, Spotlight vi
 - **Media Library (`/library`):** upload multiple photos and videos from your device, browse, preview, search, filter by source, category, or media type, sort, download directly from R2, or delete items from both R2 and MongoDB
 - Loading, error and success feedback; responsive across desktop, tablet and mobile
 
+On Android Chrome, open the deployed site over HTTPS and choose **Install app** from the browser menu to launch Reelkit without the browser address bar. If you installed it before standalone support was added, remove the existing shortcut and install it again.
+
 ## Tech stack
 
 - Next.js 16 (App Router) + React 19 + TypeScript
@@ -29,6 +31,7 @@ A web app for extracting and saving photos, videos, Reels, stories, Spotlight vi
 ```
 app/
   layout.tsx                     Metadata and root layout
+  manifest.ts                    Standalone PWA manifest
   page.tsx                       Extractor page (/)
   library/page.tsx               Media Library page (/library)
   globals.css                    Theme tokens and button styles
@@ -68,6 +71,7 @@ lib/
     direct.ts                    Fallback extractor, also used to refresh expired links
     extract.ts                   Validation + short cache around direct.ts
     share.ts                     Resolves /share/... links to the real post URL
+public/                           PWA install icons
 next.config.ts                   Unknown-path fallback redirect (preserves / and /library)
 vercel.json                      Framework preset
 ```

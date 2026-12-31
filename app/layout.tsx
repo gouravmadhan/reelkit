@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   description:
     "Extract Instagram and Snapchat photos, videos, stories, Spotlight media, and thumbnails.",
   applicationName: "Reelkit",
+  manifest: "/manifest.webmanifest",
   robots: { index: false, follow: false },
 };
 
